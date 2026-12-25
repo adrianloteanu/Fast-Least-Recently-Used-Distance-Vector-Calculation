@@ -4,7 +4,7 @@
 // Opt-in experiments. The original LDVAnalysis remains the CLI default.
 // In packed mode one unit of the base tree spans 64 input positions.
 // The base tree stores counts for groups of two or more units.
-template<bool Packed, bool Prune, bool Unroll>
+template<bool Packed, bool Prune, bool Unroll, bool Scan = false>
 class LDVVariant : private LDVAnalysis {
     using U = uint64_t;
     vector<U> words;
@@ -26,3 +26,4 @@ using LDVPruned = LDVVariant<false, true, false>;
 using LDVUnrolled = LDVVariant<false, false, true>;
 using LDVPackedPruned = LDVVariant<true, true, false>;
 using LDVCombined = LDVVariant<true, true, true>;
+using LDVScan = LDVVariant<true, true, true, true>;

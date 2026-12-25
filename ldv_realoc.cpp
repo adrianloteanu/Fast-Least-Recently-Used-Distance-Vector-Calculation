@@ -256,19 +256,19 @@ void LDVAnalysis::write_stats(const char *file_name, unsigned core_no)
 // can inline the same distance, growth and counter routines in every case.
 #include "ldv_variants.h"
 
-template<bool Packed, bool Prune, bool Unroll>
-LDVVariant<Packed, Prune, Unroll>::LDVVariant(U expected)
+template<bool Packed, bool Prune, bool Unroll, bool Scan>
+LDVVariant<Packed, Prune, Unroll, Scan>::LDVVariant(U expected)
     : LDVAnalysis(Packed ? expected / 64 + (expected % 64 != 0) : expected),
       words(Packed ? N : 0) {}
 
-template<bool Packed, bool Prune, bool Unroll>
-void LDVVariant<Packed, Prune, Unroll>::reset() {
+template<bool Packed, bool Prune, bool Unroll, bool Scan>
+void LDVVariant<Packed, Prune, Unroll, Scan>::reset() {
     LDVAnalysis::reset();
     fill(words.begin(), words.end(), 0);
 }
 
-template<bool Packed, bool Prune, bool Unroll>
-uint64_t LDVVariant<Packed, Prune, Unroll>::packedDistance(U prev, U now) {
+template<bool Packed, bool Prune, bool Unroll, bool Scan>
+uint64_t LDVVariant<Packed, Prune, Unroll, Scan>::packedDistance(U prev, U now) {
     U w = prev / 64;
     // The old bit is still active. All positions from now on are zero.
     U d = __builtin_popcountll(words[w] >> (prev % 64));
@@ -280,15 +280,25 @@ uint64_t LDVVariant<Packed, Prune, Unroll>::packedDistance(U prev, U now) {
     U end = ((now / 64) | 1) + 1;
     if (first == end) return d;
     if (end - first == 2) return d + logArray[N / 2 - 2 + first / 2];
+    if (Scan) {
+        // The largest aligned block at first has size lowbit(first).
+        // Its count sits at N/size - 2 + first/size. The final block
+        // can run past end because no later position is active yet.
+        while (first < end) {
+            d += logArray[((N + first) >> __builtin_ctzll(first)) - 2];
+            first += first & -first;
+        }
+        return d;
+    }
     return d + calculateIntervalDistance(first, end);
 }
 
 // Preserve the two independent paths and their top-down traversal. Only
 // the start level changes for pruning. The unrolled body issues four
 // distinct counter operations without changing which counters are touched.
-template<bool Packed, bool Prune, bool Unroll>
+template<bool Packed, bool Prune, bool Unroll, bool Scan>
 template<int Delta>
-void LDVVariant<Packed, Prune, Unroll>::adjust(U position, U span) {
+void LDVVariant<Packed, Prune, Unroll, Scan>::adjust(U position, U span) {
     U width = Prune ? N / span : 2;
     if (Unroll) {
         while (span >= 16) {
@@ -304,8 +314,8 @@ void LDVVariant<Packed, Prune, Unroll>::adjust(U position, U span) {
         logArray[width - 2 + position / span] += Delta;
 }
 
-template<bool Packed, bool Prune, bool Unroll>
-uint64_t LDVVariant<Packed, Prune, Unroll>::do_transaction(U address) {
+template<bool Packed, bool Prune, bool Unroll, bool Scan>
+uint64_t LDVVariant<Packed, Prune, Unroll, Scan>::do_transaction(U address) {
     const U i = addressesSoFar;
     const U now = Packed ? i / 64 : i;
     if (now == N) {
@@ -355,3 +365,4 @@ template class LDVVariant<false, true, false>;
 template class LDVVariant<false, false, true>;
 template class LDVVariant<true, true, true>;
 template class LDVVariant<true, true, false>;
+template class LDVVariant<true, true, true, true>;

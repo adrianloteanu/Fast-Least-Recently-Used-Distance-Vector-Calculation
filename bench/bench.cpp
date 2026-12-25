@@ -1,6 +1,7 @@
 #include "../binary.h"
 #include "guard.h"
 #include "../ldv_variants.h"
+#include "../ldv_stream.h"
 #include "exact.h"
 #include <array>
 #include <chrono>
@@ -10,6 +11,19 @@
 
 using Clock = std::chrono::steady_clock;
 using U = uint64_t;
+
+// Give both external comparison kernels the identical flat position map.
+template<class Tree>
+struct FlatControl {
+    ldv_stream::FlatPositions last;
+    Tree tree;
+    U pos = 0;
+    explicit FlatControl(U n) : tree(n) {}
+    U do_transaction(U key) {
+        U old = last.replace(key, pos);
+        return tree.access(old, pos++, last.size());
+    }
+};
 
 struct Results {
     array<U, 32> bins{};
@@ -25,16 +39,22 @@ struct Results {
         record(d);
         ++bins[min(31, 63 - __builtin_clzll(d))];
     }
-    template<bool P, bool C, bool I>
-    void consume(LDVVariant<P,C,I> &a, U key) {
+    template<bool P, bool C, bool I, bool S>
+    void consume(LDVVariant<P,C,I,S> &a, U key) {
+        record(a.do_transaction(key));
+    }
+    template<class Tree, class Map>
+    void consume(ldv_stream::Analyzer<Tree, Map> &a, U key) {
         record(a.do_transaction(key));
     }
     void consume(LDVAnalysis &a, U key) {
         record(a.do_transaction(key)); // LDV already accumulates its bins
     }
     template<class Analyzer> void finish(Analyzer &) {}
-    template<bool P, bool C, bool I>
-    void finish(LDVVariant<P,C,I> &a) { readBins(a); }
+    template<bool P, bool C, bool I, bool S>
+    void finish(LDVVariant<P,C,I,S> &a) { readBins(a); }
+    template<class Tree, class Map>
+    void finish(ldv_stream::Analyzer<Tree, Map> &a) { readBins(a); }
     void finish(LDVAnalysis &a) { readBins(a); }
     template<class Analyzer>
     void readBins(Analyzer &a) {
@@ -64,7 +84,8 @@ int main(int argc, char **argv) try {
     if (argc != 2) throw runtime_error("usage: ldv-bench METHOD < trace.bin");
     string method = argv[1];
     U n = 0;
-    if (method == "ldv" || method == "bk" || method == "fenwick") {
+    if (method == "ldv" || method == "bk" || method == "fenwick" ||
+        method == "bk-flat" || method == "combined-sized") {
         struct stat st{};
         if (fstat(STDIN_FILENO, &st) || !S_ISREG(st.st_mode) || st.st_size % 8)
             throw runtime_error("expected a regular uint64 file");
@@ -77,6 +98,15 @@ int main(int argc, char **argv) try {
     else if (method == "unrolled") run<LDVUnrolled>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "packed-pruned") run<LDVPackedPruned>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "combined") run<LDVCombined>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "suffix") run<LDVSuffix>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "scan") run<LDVScan>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "fused") run<LDVFused>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "deferred") run<LDVDeferred>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "adjacent") run<LDVAdjacent>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "flat") run<LDVFlat>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "combined-sized") run<LDVCombined>(method, n);
+    else if (method == "bk-flat") run<FlatControl<exact::BennettKruskal>>(method, n);
+    else if (method == "online-flat") run<FlatControl<exact::Online>>(method, 0);
     else if (method == "bk") run<exact::Analyzer<exact::BennettKruskal>>(method, n);
     else if (method == "fenwick") run<exact::Analyzer<exact::Fenwick>>(method, n);
     else if (method == "online") run<exact::Analyzer<exact::Online>>(method, 0);

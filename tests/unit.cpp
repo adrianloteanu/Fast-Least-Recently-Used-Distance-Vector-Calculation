@@ -1,4 +1,5 @@
 #include "../ldv_variants.h"
+#include "../ldv_stream.h"
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
@@ -97,6 +98,12 @@ int main() try {
     run<LDVUnrolled>("unrolled");
     run<LDVPackedPruned>("packed-pruned");
     run<LDVCombined>("combined");
+    run<LDVScan>("scan");
+    run<LDVAdjacent>("adjacent");
+    run<LDVSuffix>("suffix");
+    run<LDVFlat>("flat");
+    run<LDVDeferred>("deferred");
+    run<LDVFused>("fused");
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;

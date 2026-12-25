@@ -1,4 +1,5 @@
 #include "ldv_variants.h"
+#include "ldv_stream.h"
 #include "binary.h"
 
 #include <cctype>
@@ -17,7 +18,8 @@ Read unsigned 64-bit keys from TRACE or stdin. Emit 32 space-separated counts.
   -d, --distances PATH|-     Also emit one reuse distance per line, cold = inf
       --one-based            Emit stack positions instead (immediate repeat = 1)
       --algorithm NAME       baseline (default), packed, pruned, unrolled,
-                             packed-pruned or combined
+                             packed-pruned, combined, scan, fused, suffix,
+                             deferred, adjacent or flat
       --stream               Grow on demand, even for a regular binary file
       --reserve N            Initial capacity hint in references
       --flush                Flush each debug distance for live consumers
@@ -198,6 +200,12 @@ int main(int argc, char **argv) try {
     if (o.algorithm == "unrolled") return analyze<LDVUnrolled>(o, in, hint);
     if (o.algorithm == "packed-pruned") return analyze<LDVPackedPruned>(o, in, hint);
     if (o.algorithm == "combined") return analyze<LDVCombined>(o, in, hint);
+    if (o.algorithm == "scan") return analyze<LDVScan>(o, in, hint);
+    if (o.algorithm == "fused") return analyze<LDVFused>(o, in, hint);
+    if (o.algorithm == "suffix") return analyze<LDVSuffix>(o, in, hint);
+    if (o.algorithm == "deferred") return analyze<LDVDeferred>(o, in, hint);
+    if (o.algorithm == "adjacent") return analyze<LDVAdjacent>(o, in, hint);
+    if (o.algorithm == "flat") return analyze<LDVFlat>(o, in, hint);
     throw invalid_argument("unknown algorithm " + o.algorithm);
 } catch (const exception &e) {
     cerr << "ldv: " << e.what() << '\n';

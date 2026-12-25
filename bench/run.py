@@ -13,11 +13,14 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("traces", nargs="+", type=pathlib.Path)
 parser.add_argument("--exe", default="./ldv-bench")
 parser.add_argument("--variants", action="store_true", help="include five streaming LDV variants")
+parser.add_argument("--focus", action="store_true", help="compare streaming LDV kernels with BK and online Fenwick")
 parser.add_argument("--splay", action="store_true")
 parser.add_argument("--runs", type=int, default=3)
 parser.add_argument("--iaf", action="store_true", help="also run ./ldv-iaf after the other measurements")
 parser.add_argument("--guard", action="store_true", help="check memory and request user-initiated QoS on macOS")
 args = parser.parse_args()
+if args.focus and args.variants:
+    parser.error("choose --focus or --variants")
 if args.guard:
     os.environ["LDV_BENCH_GUARD"] = "1"
     if sys.platform == "darwin":
@@ -28,6 +31,9 @@ if args.runs < 1:
 methods = ["ldv", "stream", "bk", "fenwick", "online"]
 if args.variants:
     methods.extend(["packed", "pruned", "unrolled", "packed-pruned", "combined"])
+if args.focus:
+    methods = ["combined", "bk", "online", "scan", "fused", "suffix", "deferred", "adjacent",
+               "flat", "bk-flat", "online-flat", "combined-sized"]
 if args.splay:
     methods.append("splay")
 out = csv.writer(sys.stdout, lineterminator="\n")

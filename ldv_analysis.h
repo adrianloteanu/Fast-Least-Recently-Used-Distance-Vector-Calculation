@@ -20,7 +20,7 @@ class LDVAnalysis
 {
 
 private:
-	template<bool, bool, bool> friend class LDVVariant;
+	template<bool, bool, bool, bool> friend class LDVVariant;
 	uint64_t N; // current trace length, needed for allocating datastructure
 	uint64_t addressesSoFar;
 	uint64_t An_1,An_2; // store stack presence status of n-1th and n-2th addresses read

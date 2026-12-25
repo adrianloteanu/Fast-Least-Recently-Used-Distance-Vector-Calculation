@@ -62,7 +62,8 @@ with tempfile.TemporaryDirectory() as folder:
     src.write_bytes(long_trace)
     reference = run("-f", "binary", "-d", debug, src)
     distances = debug.read_bytes()
-    algorithms = ["baseline", "packed", "pruned", "unrolled", "packed-pruned", "combined"]
+    algorithms = ["baseline", "packed", "pruned", "unrolled", "packed-pruned", "combined",
+                  "scan", "fused", "suffix", "deferred", "adjacent", "flat"]
     for algo in algorithms:
         args = ["--algorithm", algo, "-f", "binary", "-d", debug]
         assert run(*args, "--stream", data=long_trace) == reference

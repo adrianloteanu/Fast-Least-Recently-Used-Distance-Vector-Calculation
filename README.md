@@ -7,8 +7,9 @@ including a pipe from an emulator.
 
 Adrian Loteanu wrote the original algorithm in 2013. The
 [baseline implementation](https://github.com/adrianloteanu/Fast-Least-Recently-Used-Distance-Vector-Calculation/commit/41b9397a78cf99b74ea0bd4d207d29dce5c01fa0)
-remains the default. Five optional variants explore packing, pruning
-and loop unrolling.
+remains the default. This experimental branch adds six streaming modes
+to the six published implementations. See the [investigation](bench/results/LDV-investigation.md)
+and [reproduction guide](bench/FOCUS.md).
 
 ## Quick start
 
@@ -16,8 +17,7 @@ Build on macOS or Linux with Make and a C++14 compiler such as Clang or
 GCC. The CLI has no third-party dependencies.
 
 ```sh
-git clone https://github.com/adrianloteanu/Fast-Least-Recently-Used-Distance-Vector-Calculation.git
-cd Fast-Least-Recently-Used-Distance-Vector-Calculation
+# From the root of the extracted source archive or this branch
 make
 ./ldv --help
 printf '1 2 3 1 1 4 5 2 1\n' | ./ldv
@@ -65,7 +65,7 @@ cat trace.bin | ./ldv --stream -f binary --algorithm packed-pruned -o vector.txt
 | `-d, --distances PATH` | Also write one distance per reference. Use `-` for stdout with a separate histogram file. |
 | `--one-based` | Write stack positions in the distance log. Requires `--distances`. |
 | `--flush` | Flush each distance for a live reader. Requires `--distances` and may reduce throughput. |
-| `--algorithm NAME` | Choose one of the six algorithms below. |
+| `--algorithm NAME` | Choose one of the algorithms below. |
 | `--stream` | Use a small initial capacity even for a named binary file. |
 | `--reserve N` | Use a positive reference count as the initial capacity hint. Mutually exclusive with `--stream`. |
 | `-h, --help` | Show usage and exit. |
@@ -95,7 +95,7 @@ The counts sum to the number of references.
 
 ## Choosing an implementation
 
-All six modes support streaming, capacity hints and live distance output.
+All twelve modes support streaming, capacity hints and live distance output.
 They maintain a map of last occurrences and a hierarchy of counts over
 reference positions.
 
@@ -107,17 +107,19 @@ reference positions.
 | `unrolled` | Issue four levels of each counter update per loop iteration. |
 | `packed-pruned` | Combine packing and pruning. |
 | `combined` | Combine packing, pruning and unrolling. |
+| `scan` | Keep the combined algorithm and replace its general interval query with an aligned scan. |
+| `fused` | Count and update in one bottom-up walk on a growing tree. |
+| `suffix` | Store just right-child counts in a mirrored binary indexed tree. |
+| `deferred` | Maintain Fenwick counts over completed 128-position blocks. |
+| `adjacent` | Add a shortcut for a reuse in the immediately preceding block. |
+| `flat` | Use the adjacent kernel with a flat last-position map. |
 
-For long streams, try `--algorithm combined` first. On an 8 GiB Apple M3
-it had the lowest median time of the six LDV modes on all four tested
-workloads. On two 100-million-reference synthetic traces it was 3.58×
-faster than streaming baseline on a hot set and 1.55× faster on uniform
-input. Its largest measured peak RSS was 51.2 MiB on those two traces.
-A larger distinct-key count can substantially increase memory use.
-
-[Full results and limitations](bench/results/LDV-optimizations.md)
-include comparisons with other exact methods, several of which were
-faster. The [benchmark guide](bench/README.md) covers reproduction.
+Try `./ldv --stream -f binary --algorithm scan trace.bin` for the
+smallest change to the original design. For the fastest median among
+the tested LDV and hybrid modes, try `--algorithm flat`. The latter
+uses a Fenwick-based index and can need more memory when the key map
+grows. See [the measurements](bench/results/LDV-investigation.md) and
+the [earlier baseline study](bench/results/LDV-optimizations.md).
 
 ### Capacity and memory
 
@@ -125,13 +127,15 @@ Stdin, text files and pipes work in one pass without a pre-scan. A named
 regular binary file supplies its length as a hint. The default streaming
 capacity is 4,096 references. The capacity rounds up to a power of two
 and doubles as needed. Underestimates are safe. Minimum capacity is four
-positions in the ordinary layout and 256 in the packed layout.
+positions in the ordinary layout, 256 in the packed LDV layout including
+`scan`, and 4,096 for the new block-based kernels.
 
 For N references and U distinct keys, total time is O(N log N) under
 average hash table behavior, and space is O(N + U). Streaming avoids
 storing the input trace, but the analysis state grows. At 100 million
-references the unpacked counter array occupies 1 GiB. The packed word
-and counter arrays together occupy 32 MiB. Add the last-occurrence map
+references the unpacked counter array occupies 1 GiB. The packed LDV arrays
+and the fused tree each use 32 MiB. The suffix, deferred, adjacent
+and flat trees use 24 MiB at this length. Add the last-occurrence map
 and allow room for both old and new storage during growth. The CLI has
 no automatic memory limit. The optional benchmark guard applies only
 to the benchmark processes.
@@ -139,7 +143,7 @@ to the benchmark processes.
 ## Tests and benchmarks
 
 ```sh
-make unit-test   # C++ only, all six implementations
+make unit-test   # C++ only, all twelve implementations
 make test        # Also run exhaustive, randomized and CLI tests. Requires Python 3.
 make bench       # Build the local comparison driver and trace generator
 make clean       # Remove generated executables and object files
@@ -154,7 +158,9 @@ upstream comparisons, public trace sources and serial reproduction commands.
 ## C++ API
 
 Compile the caller together with `ldv_realoc.cpp`. Include
-`ldv_analysis.h` for the baseline or `ldv_variants.h` for the variants.
+`ldv_analysis.h` for the baseline, `ldv_variants.h` for the original variants
+and `LDVScan`, or `ldv_stream.h` for `LDVFused`, `LDVSuffix`, `LDVDeferred`,
+`LDVAdjacent` and `LDVFlat`.
 
 ```cpp
 #include "ldv_variants.h"

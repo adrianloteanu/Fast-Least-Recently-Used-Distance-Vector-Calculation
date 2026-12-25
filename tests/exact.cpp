@@ -1,4 +1,5 @@
 #include "../ldv_variants.h"
+#include "../ldv_stream.h"
 #include "../bench/exact.h"
 #include <algorithm>
 #include <random>
@@ -50,6 +51,12 @@ void check(const vector<U> &trace) {
     checkVariant<LDVUnrolled>(trace, distances, bins, "unrolled");
     checkVariant<LDVPackedPruned>(trace, distances, bins, "packed-pruned");
     checkVariant<LDVCombined>(trace, distances, bins, "combined");
+    checkVariant<LDVScan>(trace, distances, bins, "scan");
+    checkVariant<LDVAdjacent>(trace, distances, bins, "adjacent");
+    checkVariant<LDVSuffix>(trace, distances, bins, "suffix");
+    checkVariant<LDVFlat>(trace, distances, bins, "flat");
+    checkVariant<LDVDeferred>(trace, distances, bins, "deferred");
+    checkVariant<LDVFused>(trace, distances, bins, "fused");
     for (auto a : {&stream, &sized}) {
         if (a->getProcessedRefs() != trace.size() || a->getDistanceVector() != bins)
             throw runtime_error("counter mismatch");
@@ -77,6 +84,14 @@ int main() {
         for (auto &key : trace) key = random() % m;
         check(trace);
     }
+    // Exercise full-width, aligned keys across multiple map and tree
+    // resizes, including an old key near the start of each power of two.
+    vector<U> aligned;
+    for (U i = 0; i < 17000; ++i) {
+        aligned.push_back((random() % 700) << 48);
+        if ((i & (i + 1)) == 0) aligned.push_back(UINT64_MAX);
+    }
+    check(aligned);
     // Force old occurrences to span several tree doublings and word edges.
     vector<U> trace;
     for (U i = 0; i < 4097; ++i) trace.push_back(i);
