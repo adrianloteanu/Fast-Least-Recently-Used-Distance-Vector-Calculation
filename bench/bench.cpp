@@ -1,6 +1,6 @@
 #include "../binary.h"
 #include "guard.h"
-#include "../ldv_analysis.h"
+#include "../ldv_variants.h"
 #include "exact.h"
 #include <array>
 #include <chrono>
@@ -25,11 +25,19 @@ struct Results {
         record(d);
         ++bins[min(31, 63 - __builtin_clzll(d))];
     }
+    template<bool P, bool C, bool I>
+    void consume(LDVVariant<P,C,I> &a, U key) {
+        record(a.do_transaction(key));
+    }
     void consume(LDVAnalysis &a, U key) {
         record(a.do_transaction(key)); // LDV already accumulates its bins
     }
     template<class Analyzer> void finish(Analyzer &) {}
-    void finish(LDVAnalysis &a) {
+    template<bool P, bool C, bool I>
+    void finish(LDVVariant<P,C,I> &a) { readBins(a); }
+    void finish(LDVAnalysis &a) { readBins(a); }
+    template<class Analyzer>
+    void readBins(Analyzer &a) {
         auto v = a.getDistanceVector();
         copy(v.begin(), v.end(), bins.begin());
     }
@@ -64,6 +72,11 @@ int main(int argc, char **argv) try {
     }
     if (method == "ldv") run<LDVAnalysis>(method, n);
     else if (method == "stream") run<LDVAnalysis>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "packed") run<LDVPacked>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "pruned") run<LDVPruned>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "unrolled") run<LDVUnrolled>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "packed-pruned") run<LDVPackedPruned>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "combined") run<LDVCombined>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "bk") run<exact::Analyzer<exact::BennettKruskal>>(method, n);
     else if (method == "fenwick") run<exact::Analyzer<exact::Fenwick>>(method, n);
     else if (method == "online") run<exact::Analyzer<exact::Online>>(method, 0);

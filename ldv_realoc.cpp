@@ -251,3 +251,107 @@ void LDVAnalysis::write_stats(const char *file_name, unsigned core_no)
 	// Output to STDOUT again
 	std::cout.rdbuf(coutbuf);
 }
+
+// Experimental policies share the baseline translation unit so the compiler
+// can inline the same distance, growth and counter routines in every case.
+#include "ldv_variants.h"
+
+template<bool Packed, bool Prune, bool Unroll>
+LDVVariant<Packed, Prune, Unroll>::LDVVariant(U expected)
+    : LDVAnalysis(Packed ? expected / 64 + (expected % 64 != 0) : expected),
+      words(Packed ? N : 0) {}
+
+template<bool Packed, bool Prune, bool Unroll>
+void LDVVariant<Packed, Prune, Unroll>::reset() {
+    LDVAnalysis::reset();
+    fill(words.begin(), words.end(), 0);
+}
+
+template<bool Packed, bool Prune, bool Unroll>
+uint64_t LDVVariant<Packed, Prune, Unroll>::packedDistance(U prev, U now) {
+    U w = prev / 64;
+    // The old bit is still active. All positions from now on are zero.
+    U d = __builtin_popcountll(words[w] >> (prev % 64));
+    if ((w & 1) == 0) d += __builtin_popcountll(words[w + 1]);
+
+    // Query complete pairs after the old pair through the current one.
+    // Even endpoints avoid the baseline's implicit single-position leaves.
+    U first = (w | 1) + 1;
+    U end = ((now / 64) | 1) + 1;
+    if (first == end) return d;
+    if (end - first == 2) return d + logArray[N / 2 - 2 + first / 2];
+    return d + calculateIntervalDistance(first, end);
+}
+
+// Preserve the two independent paths and their top-down traversal. Only
+// the start level changes for pruning. The unrolled body issues four
+// distinct counter operations without changing which counters are touched.
+template<bool Packed, bool Prune, bool Unroll>
+template<int Delta>
+void LDVVariant<Packed, Prune, Unroll>::adjust(U position, U span) {
+    U width = Prune ? N / span : 2;
+    if (Unroll) {
+        while (span >= 16) {
+            logArray[width - 2 + position / span] += Delta;
+            logArray[2 * width - 2 + position / (span / 2)] += Delta;
+            logArray[4 * width - 2 + position / (span / 4)] += Delta;
+            logArray[8 * width - 2 + position / (span / 8)] += Delta;
+            span /= 16;
+            width *= 16;
+        }
+    }
+    for (; span > 1; span /= 2, width *= 2)
+        logArray[width - 2 + position / span] += Delta;
+}
+
+template<bool Packed, bool Prune, bool Unroll>
+uint64_t LDVVariant<Packed, Prune, Unroll>::do_transaction(U address) {
+    const U i = addressesSoFar;
+    const U now = Packed ? i / 64 : i;
+    if (now == N) {
+        if (Packed) words.resize(2 * N);
+        reallocate();
+    }
+
+    auto entry = reference_map.emplace(address, i);
+    U distance = UNSIGNED_INFINITY;
+    U span = N / 2;
+    if (!entry.second) {
+        const U prev = entry.first->second;
+        const U old = Packed ? prev / 64 : prev;
+        const U gap = i - prev;
+        if (gap <= 2) distance = gap;
+        else if (gap == 3) distance = 1 + An_1 + An_2;
+        else if (Packed) distance = packedDistance(prev, i);
+        else distance = calculateIntervalDistance(prev, i);
+
+        // Highest differing bit selects the children of the lowest
+        // common ancestor. Shared counts have zero net change. When
+        // both units are in one pair there is no counter to change.
+        if (Prune) {
+            const U diff = old ^ now;
+            span = diff < 2 ? 1 : U(1) << (63 - __builtin_clzll(diff));
+        }
+        An_2 = (gap != 1);
+        if (Packed) words[old] &= ~(U(1) << (prev % 64));
+        if (Prune || Unroll) adjust<-1>(old, span);
+        else discountLogArray(old);
+        entry.first->second = i;
+    } else {
+        An_2 = 1;
+    }
+
+    An_1 = 1;
+    if (Packed) words[now] |= U(1) << (i % 64);
+    if (Prune || Unroll) adjust<1>(now, span);
+    else updateLogArray(now);
+    ++addressesSoFar;
+    ++distanceVector[min<U>(log2_64(distance), _DISTANCE_BINS - 1)];
+    return distance;
+}
+
+template class LDVVariant<true, false, false>;
+template class LDVVariant<false, true, false>;
+template class LDVVariant<false, false, true>;
+template class LDVVariant<true, true, true>;
+template class LDVVariant<true, true, false>;

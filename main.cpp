@@ -1,4 +1,4 @@
-#include "ldv_analysis.h"
+#include "ldv_variants.h"
 #include "binary.h"
 
 #include <cctype>
@@ -16,6 +16,8 @@ Read unsigned 64-bit keys from TRACE or stdin. Emit 32 space-separated counts.
   -o, --output PATH|-        Histogram destination (default stdout)
   -d, --distances PATH|-     Also emit one reuse distance per line, cold = inf
       --one-based            Emit stack positions instead (immediate repeat = 1)
+      --algorithm NAME       baseline (default), packed, pruned, unrolled,
+                             packed-pruned or combined
       --stream               Grow on demand, even for a regular binary file
       --reserve N            Initial capacity hint in references
       --flush                Flush each debug distance for live consumers
@@ -27,7 +29,7 @@ Bin 31 counts cold keys and positions >= 2^31. Use separate output paths.
 )";
 
 struct Options {
-    string input = "-", output = "-", distances;
+    string input = "-", output = "-", distances, algorithm = "baseline";
     bool binary = false, stream = false, oneBased = false, flush = false;
     uint64_t reserve = 0;
 };
@@ -59,6 +61,7 @@ Options parse(int argc, char **argv) {
             o.binary = fmt == "binary";
         } else if (!positional && (arg == "-o" || arg == "--output")) o.output = value();
         else if (!positional && (arg == "-d" || arg == "--distances")) o.distances = value();
+        else if (!positional && arg == "--algorithm") o.algorithm = value();
         else if (!positional && arg == "--one-based") o.oneBased = true;
         else if (!positional && arg == "--flush") o.flush = true;
         else if (!positional && arg == "--stream") o.stream = true;
@@ -147,17 +150,10 @@ void readText(FILE *in, Consume consume) {
     }
     if (ferror(in)) throw runtime_error("text read failed");
 }
-}
 
-int main(int argc, char **argv) try {
-    Options o = parse(argc, argv);
-    File in(o.input, true);
-    uint64_t hint = o.reserve ? o.reserve : _DEFAULT_TRACE_SIZE;
-    if (o.binary && !o.stream && !o.reserve && o.input != "-" && S_ISREG(in.info.st_mode)) {
-        if (in.info.st_size % 8) throw runtime_error("incomplete 8-byte binary record");
-        hint = in.info.st_size / 8;
-    }
-    LDVAnalysis ldv(hint);
+template<class Analyzer>
+int analyze(const Options &o, File &in, uint64_t hint) {
+    Analyzer ldv(hint);
     File out(o.output);
     unique_ptr<File> debug;
     if (!o.distances.empty()) debug.reset(new File(o.distances));
@@ -184,6 +180,25 @@ int main(int argc, char **argv) try {
     fputc('\n', out.fp);
     out.finish();
     return 0;
+}
+
+}
+
+int main(int argc, char **argv) try {
+    Options o = parse(argc, argv);
+    File in(o.input, true);
+    uint64_t hint = o.reserve ? o.reserve : _DEFAULT_TRACE_SIZE;
+    if (o.binary && !o.stream && !o.reserve && o.input != "-" && S_ISREG(in.info.st_mode)) {
+        if (in.info.st_size % 8) throw runtime_error("incomplete 8-byte binary record");
+        hint = in.info.st_size / 8;
+    }
+    if (o.algorithm == "baseline") return analyze<LDVAnalysis>(o, in, hint);
+    if (o.algorithm == "packed") return analyze<LDVPacked>(o, in, hint);
+    if (o.algorithm == "pruned") return analyze<LDVPruned>(o, in, hint);
+    if (o.algorithm == "unrolled") return analyze<LDVUnrolled>(o, in, hint);
+    if (o.algorithm == "packed-pruned") return analyze<LDVPackedPruned>(o, in, hint);
+    if (o.algorithm == "combined") return analyze<LDVCombined>(o, in, hint);
+    throw invalid_argument("unknown algorithm " + o.algorithm);
 } catch (const exception &e) {
     cerr << "ldv: " << e.what() << '\n';
     return 1;

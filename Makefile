@@ -1,6 +1,6 @@
 CXXFLAGS ?= -std=c++14 -O3 -Wall -Wextra
 CFLAGS ?= -O3
-CORE = ldv_realoc.cpp ldv_analysis.h utils.h
+CORE = ldv_realoc.cpp ldv_variants.h ldv_analysis.h utils.h
 BENCH = bench/guard.h bench/bench.cpp bench/exact.h binary.h $(CORE)
 SPLAY_DIR = $(LIBCACHE)/libCacheSim/dataStructure
 
