@@ -1,44 +1,190 @@
 #include "ldv_analysis.h"
+#include "binary.h"
 
-int main()
-{
-    LDVAnalysis ldv;
+#include <cctype>
+#include <cerrno>
+#include <fcntl.h>
+#include <memory>
+#include <stdexcept>
+#include <sys/stat.h>
+#include <unistd.h>
 
-    // Simple artificial memory trace
-    uint64_t trace[] = {1, 2, 3, 1, 1, 4, 5, 2, 1};
+namespace {
+const char usage[] = R"(Usage: ldv [options] [TRACE|-]
+Read unsigned 64-bit keys from TRACE or stdin. Emit 32 space-separated counts.
+  -f, --format text|binary   Decimal/0x tokens (default) or raw little-endian u64
+  -o, --output PATH|-        Histogram destination (default stdout)
+  -d, --distances PATH|-     Also emit one reuse distance per line, cold = inf
+      --one-based            Emit stack positions instead (immediate repeat = 1)
+      --stream               Grow on demand, even for a regular binary file
+      --reserve N            Initial capacity hint in references
+      --flush                Flush each debug distance for live consumers
+  -h, --help                 Show this help
 
-    for (uint64_t address : trace) {
-        ldv.do_transaction(address);
-    }
+Text and pipes stream by default. A binary file supplies a size hint.
+Bins 0..30 count 1-based stack positions [2^i, 2^(i+1)).
+Bin 31 counts cold keys and positions >= 2^31. Use separate output paths.
+)";
 
-    // Expected logarithmic histogram
-    vector<uint64_t> expected(_DISTANCE_BINS, 0);
+struct Options {
+    string input = "-", output = "-", distances;
+    bool binary = false, stream = false, oneBased = false, flush = false;
+    uint64_t reserve = 0;
+};
 
-    expected[0]  = 1; // Distance 1
-    expected[1]  = 1; // Distances 2-3
-    expected[2]  = 2; // Distances 4-7
-    expected[31] = 5; // Cold references (infinity)
+uint64_t positive(const string &s) {
+    if (s.empty() || s.find_first_not_of("0123456789") != string::npos)
+        throw invalid_argument("--reserve requires a positive integer");
+    auto n = stoull(s);
+    if (!n) throw invalid_argument("--reserve must be positive");
+    return n;
+}
 
-    vector<uint64_t> actual = ldv.getDistanceVector();
-
-    if (actual == expected) {
-        cout << "TEST PASSED" << endl;
-    }
-    else {
-        cout << "TEST FAILED" << endl;
-
-        for (int i = 0; i < _DISTANCE_BINS; i++) {
-            if (actual[i] != expected[i]) {
-                cout << "Bin " << i
-                     << ": expected " << expected[i]
-                     << ", got " << actual[i] << endl;
-            }
+Options parse(int argc, char **argv) {
+    Options o;
+    bool haveInput = false, positional = false;
+    for (int i = 1; i < argc; ++i) {
+        string arg = argv[i];
+        auto value = [&]() -> string {
+            if (++i == argc || !*argv[i]) throw invalid_argument("missing value for " + arg);
+            return argv[i];
+        };
+        if (!positional && arg == "--") positional = true;
+        else if (!positional && (arg == "-h" || arg == "--help")) {
+            cout << usage;
+            exit(0);
+        } else if (!positional && (arg == "-f" || arg == "--format")) {
+            auto fmt = value();
+            if (fmt != "text" && fmt != "binary") throw invalid_argument("expected text or binary");
+            o.binary = fmt == "binary";
+        } else if (!positional && (arg == "-o" || arg == "--output")) o.output = value();
+        else if (!positional && (arg == "-d" || arg == "--distances")) o.distances = value();
+        else if (!positional && arg == "--one-based") o.oneBased = true;
+        else if (!positional && arg == "--flush") o.flush = true;
+        else if (!positional && arg == "--stream") o.stream = true;
+        else if (!positional && arg == "--reserve") o.reserve = positive(value());
+        else if (!positional && arg.size() > 1 && arg[0] == '-')
+            throw invalid_argument("unknown option " + arg);
+        else {
+            if (haveInput) throw invalid_argument("expected only one trace");
+            haveInput = true;
+            o.input = arg;
         }
-
-        return 1;
     }
+    if (o.stream && o.reserve) throw invalid_argument("choose --stream or --reserve");
+    if ((o.oneBased || o.flush) && o.distances.empty())
+        throw invalid_argument("--one-based and --flush require --distances");
+    if (o.output == o.distances) throw invalid_argument("use separate output destinations");
+    return o;
+}
 
-    ldv.print_stats(0);
+struct File {
+    FILE *fp;
+    struct stat info{};
+    explicit File(const string &path, bool input = false) {
+        if (path == "-") fp = input ? stdin : stdout;
+        else if (input) fp = fopen(path.c_str(), "rb");
+        else {
+            // Delay truncation until all descriptors have been checked for aliases.
+            int fd = open(path.c_str(), O_WRONLY | O_CREAT, 0666);
+            fp = fd == -1 ? nullptr : fdopen(fd, "w");
+            if (!fp && fd != -1) close(fd);
+        }
+        if (!fp || fstat(fileno(fp), &info))
+            throw runtime_error(path + ": " + strerror(errno));
+    }
+    bool aliases(const File &f) const {
+        return S_ISREG(info.st_mode) && info.st_dev == f.info.st_dev && info.st_ino == f.info.st_ino;
+    }
+    void truncateOutput() {
+        if (fp != stdout && S_ISREG(info.st_mode) && ftruncate(fileno(fp), 0))
+            throw runtime_error("cannot truncate output");
+    }
+    void finish() {
+        FILE *out = fp;
+        fp = nullptr;
+        bool failed = ferror(out);
+        if (fclose(out) || failed) throw runtime_error("output write failed");
+    }
+    ~File() {
+        if (fp && fp != stdin && fp != stdout) fclose(fp);
+    }
+};
 
+// Bounded memory even for long runs of whitespace or leading zeros.
+template<class Consume>
+void readText(FILE *in, Consume consume) {
+    uint64_t index = 0;
+    int c = getc_unlocked(in);
+    while (c != EOF) {
+        if (isspace(c)) {
+            c = getc_unlocked(in);
+            continue;
+        }
+        ++index;
+        unsigned base = 10;
+        bool digits = false;
+        uint64_t key = 0;
+        if (c == '0') {
+            c = getc_unlocked(in);
+            if (c == 'x' || c == 'X') {
+                base = 16;
+                c = getc_unlocked(in);
+            } else digits = true;
+        }
+        for (; c != EOF && !isspace(c); c = getc_unlocked(in)) {
+            unsigned d = 16;
+            if (c >= '0' && c <= '9') d = c - '0';
+            else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+            if (d >= base || key > (UINT64_MAX - d) / base)
+                throw runtime_error("invalid uint64 at reference " + to_string(index));
+            digits = true;
+            key = key * base + d;
+        }
+        if (!digits) throw runtime_error("missing hex digits at reference " + to_string(index));
+        consume(key);
+    }
+    if (ferror(in)) throw runtime_error("text read failed");
+}
+}
+
+int main(int argc, char **argv) try {
+    Options o = parse(argc, argv);
+    File in(o.input, true);
+    uint64_t hint = o.reserve ? o.reserve : _DEFAULT_TRACE_SIZE;
+    if (o.binary && !o.stream && !o.reserve && o.input != "-" && S_ISREG(in.info.st_mode)) {
+        if (in.info.st_size % 8) throw runtime_error("incomplete 8-byte binary record");
+        hint = in.info.st_size / 8;
+    }
+    LDVAnalysis ldv(hint);
+    File out(o.output);
+    unique_ptr<File> debug;
+    if (!o.distances.empty()) debug.reset(new File(o.distances));
+    if (in.aliases(out) || (debug && (in.aliases(*debug) || out.aliases(*debug))))
+        throw invalid_argument("trace, histogram and distances must be separate files");
+    if (debug) debug->truncateOutput();
+
+    auto consume = [&](uint64_t key) {
+        auto d = ldv.do_transaction(key);
+        if (!debug) return;
+        FILE *f = debug->fp;
+        int result = d == UNSIGNED_INFINITY ? fputs("inf\n", f)
+            : fprintf(f, "%llu\n", static_cast<unsigned long long>(d - !o.oneBased));
+        if (result < 0 || (o.flush && fflush(f))) throw runtime_error("distance write failed");
+    };
+    if (o.binary) readBinary(fileno(in.fp), consume);
+    else readText(in.fp, consume);
+    if (debug) debug->finish();
+
+    out.truncateOutput();
+    auto bins = ldv.getDistanceVector();
+    for (size_t i = 0; i < bins.size(); ++i)
+        fprintf(out.fp, "%s%llu", i ? " " : "", static_cast<unsigned long long>(bins[i]));
+    fputc('\n', out.fp);
+    out.finish();
     return 0;
+} catch (const exception &e) {
+    cerr << "ldv: " << e.what() << '\n';
+    return 1;
 }

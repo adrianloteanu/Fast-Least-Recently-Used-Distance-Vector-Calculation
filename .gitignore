@@ -1,0 +1,10 @@
+/ldv
+/ldv-tests
+/ldv-bench
+/ldv-bench-splay
+/ldv-splay.o
+/ldv-generate
+/*.dSYM/
+__pycache__/
+/ldv-iaf
+/ldv-serial.cc

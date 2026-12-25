@@ -4,83 +4,39 @@
 
 #include "ldv_analysis.h"
 
-LDVAnalysis::LDVAnalysis()
+#include <algorithm>
+#include <stdexcept>
+
+LDVAnalysis::LDVAnalysis() : LDVAnalysis(_DEFAULT_TRACE_SIZE) {}
+
+LDVAnalysis::LDVAnalysis(uint64_t expectedRefs)
+    : N(4), addressesSoFar(0), An_1(0), An_2(0), distanceVector(_DISTANCE_BINS, 0)
 {
-	N=_DEFAULT_TRACE_SIZE; // start with a reasonable default size
-	addressesSoFar = 0;
-	An_1 = 0;
-	An_2 = 0;
-	try{
-		for(uint64_t i=0; i<N; i++) {
-			logArray.push_back(0);
-		}
-
-		for(uint64_t i=0; i<_DISTANCE_BINS; i++) {
-			distanceVector.push_back(0);
-		}
-	}
-	catch(bad_alloc ex)
-	{
-		cerr<<"Unable to allocate enough memory! \n";
-		exit(1);
-	}
-
-	reference_map.clear();
-}
-
-LDVAnalysis::~LDVAnalysis()
-{
-
+    if (expectedRefs > logArray.max_size())
+        throw length_error("trace size exceeds tree capacity");
+    while (N < expectedRefs)
+        N *= 2;
+    logArray.resize(N);
 }
 
 void LDVAnalysis::reset()
 {
-	this->addressesSoFar = 0;
-	this->An_1 = 0;
-	this->An_2 = 0;
-
-	this->logArray.clear();
-	for(uint64_t i=0; i<N; i++) {
-		logArray.push_back(0);
-	}
-
-	this->distanceVector.clear();
-	for(uint64_t i=0; i<_DISTANCE_BINS; i++) {
-		distanceVector.push_back(0);
-	}
-
-	this->reference_map.clear();
+    addressesSoFar = An_1 = An_2 = 0;
+    fill(logArray.begin(), logArray.end(), 0);
+    fill(distanceVector.begin(), distanceVector.end(), 0);
+    reference_map.clear();
 }
 
 void LDVAnalysis::reallocate()
 {
-	uint64_t newN = 2*N;
-
-	for(uint64_t i=0; i<N; i++) {
-		logArray.push_back(0);
-	}
-
-	uint64_t k=N/2;
-	uint64_t startPos = N-3;
-	for(uint64_t i = 2*N-3; ; ) {
-			uint64_t j;
-			for(j=0;j<k;j++) {
-				logArray[i--] = 0;
-			}
-
-
-			for(j=0;j<k;j++) {
-				logArray[i--] = logArray[startPos--];
-			}
-
-			k/=2;
-			if(k == 0) {
-				break;
-			}
-		}
-	logArray[1] = 0;
-	logArray[0] = logArray[2]+logArray[3];
-	N = newN;
+    // Level w occupies [w-2, 2w-2). Move it to the left half of
+    // level 2w. The right half starts empty for future references.
+    vector<uint64_t> grown(2 * N);
+    for (uint64_t w = N / 2; w >= 2; w /= 2)
+        copy_n(logArray.begin() + (w - 2), w, grown.begin() + (2 * w - 2));
+    grown[0] = logArray[0] + logArray[1];
+    logArray.swap(grown);
+    N *= 2;
 }
 
 uint64_t LDVAnalysis::log2_64 (uint64_t value)
@@ -131,7 +87,7 @@ uint64_t LDVAnalysis::calculateIntervalDistance(uint64_t a,uint64_t b)
 		start = a;
 	end = start + (1ULL<<logRefDist);
 
-	// If this happens divide by 2 - This new size interval will surely be contained between a and b
+	// A block extending past b is safe because future positions are empty.
 	if(end > b)
 		{
 		logRefDist=logRefDist - 1;
@@ -218,73 +174,35 @@ void LDVAnalysis::updateLogArray(uint64_t position)
 	return;
 }
 
-void LDVAnalysis::do_transaction(uint64_t address)
+uint64_t LDVAnalysis::do_transaction(uint64_t address)
 {
-	uint64_t i = addressesSoFar;
-	uint64_t stackDistance = 1;
-	addressesSoFar++;
+    const uint64_t i = addressesSoFar;
+    if (i == N)
+        reallocate();
 
-	if(addressesSoFar == N) {
-		try {
-			reallocate();
-		}
-		catch(bad_alloc ex) {
-			cerr<<"Unable to allocate enough memory at reference# "
-			      << addressesSoFar<<"! Need "<<N*sizeof(uint64_t)<<" extra bytes! \n";
-			exit(1);
-		}
-	}
+    auto entry = reference_map.emplace(address, i);
+    uint64_t stackDistance = UNSIGNED_INFINITY;
+    if (!entry.second) {
+        const uint64_t prev = entry.first->second;
+        const uint64_t gap = i - prev;
+        if (gap <= 2)
+            stackDistance = gap;
+        else if (gap == 3)
+            stackDistance = 1 + An_1 + An_2;
+        else
+            stackDistance = calculateIntervalDistance(prev, i);
 
-	if(reference_map.count(address) == 1) {
-		uint64_t prev_ref_pos = reference_map[address];
-
-		//attempting SD calculation for interval [prev_ref_pos,i]
-		// if we are closer than 3 elements/positions this is a corner case
-		if(i-prev_ref_pos <= 3)	{
-			if(i-prev_ref_pos == 3 ) {
-				  stackDistance = 1 + An_1 + An_2;
-			}
-			else {
-				//consecutive references
-				stackDistance = i-prev_ref_pos;
-			}
-		}
-		else {
-			//general case - calculate the stack distance
-			stackDistance = calculateIntervalDistance(prev_ref_pos,i);
-		}
-
-		// We now have the stack distance
-		// Previous reference is no longer on stack, new reference is now top of stack
-		An_1 = 1;
-		An_2=(prev_ref_pos != (i-1));
-
-
-		discountLogArray(prev_ref_pos);
-		updateLogArray(i);
-		reference_map[address]=i;
-
-	}//endif reference_map.count(array[i].address) == 1
-	else {
-		//no previous reference to same address
-		reference_map[address]=i;
-		stackDistance = UNSIGNED_INFINITY;
-		An_1 = 1;
+        An_2 = (gap != 1);
+        discountLogArray(prev);
+        entry.first->second = i;
+    } else {
         An_2 = 1;
-		
-		//reference_array[i].onStack=TRUE;
-		updateLogArray(i);
-	}// end else (not encountered before)
-
-	//stackDistance should be available here
-	uint64_t logStackDist = log2_64(stackDistance);
-
-	if(logStackDist > 31 ) {
-		distanceVector[31]++;
-	}
-	else {
-		distanceVector[logStackDist]++;
-	}
+    }
+    An_1 = 1;
+    updateLogArray(i);
+    ++addressesSoFar;
+    ++distanceVector[min<uint64_t>(log2_64(stackDistance), _DISTANCE_BINS - 1)];
+    return stackDistance;
 }
 
 void LDVAnalysis::print_stats(unsigned core_no)

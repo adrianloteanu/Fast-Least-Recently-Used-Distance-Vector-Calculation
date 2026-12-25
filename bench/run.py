@@ -1,0 +1,71 @@
+"""Run each measurement in a fresh process, saving raw CSV to stdout."""
+import argparse
+import csv
+import os
+import re
+import time
+import pathlib
+import random
+import subprocess
+import sys
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("traces", nargs="+", type=pathlib.Path)
+parser.add_argument("--exe", default="./ldv-bench")
+parser.add_argument("--splay", action="store_true")
+parser.add_argument("--runs", type=int, default=3)
+parser.add_argument("--iaf", action="store_true", help="also run ./ldv-iaf after the other measurements")
+parser.add_argument("--guard", action="store_true", help="check memory and request user-initiated QoS on macOS")
+args = parser.parse_args()
+if args.guard:
+    os.environ["LDV_BENCH_GUARD"] = "1"
+    if sys.platform == "darwin":
+        # Avoid retaining freed large arrays across successive doublings.
+        os.environ["MallocLargeCache"] = "0"
+if args.runs < 1:
+    parser.error("--runs must be positive")
+methods = ["ldv", "stream", "bk", "fenwick", "online"]
+if args.splay:
+    methods.append("splay")
+out = csv.writer(sys.stdout, lineterminator="\n")
+out.writerow(["trace", "run", "method", "refs", "distinct", "seconds",
+              "peak_mib", "digest"] + [f"bin{i}" for i in range(32)])
+reference = {}
+rng = random.Random(42)
+
+
+def measure(path, run, name):
+    if args.guard and sys.platform == "darwin":
+        for _ in range(30):
+            status = subprocess.check_output(["/usr/bin/memory_pressure", "-Q"], text=True)
+            free = re.search(r"free percentage: (\d+)%", status)
+            if free and int(free[1]) >= 30:
+                break
+            time.sleep(2)
+        else:
+            raise SystemExit("insufficient memory headroom")
+    command = ["./ldv-iaf"] if name == "iaf" else [args.exe, name]
+    with path.open("rb") as f:
+        raw = subprocess.check_output(command, stdin=f, text=True)
+    row = raw.strip().split(",")
+    signature = row[1:3] + row[6:]
+    if (len(row) != 38 or row[0] != name or int(row[1]) * 8 != path.stat().st_size
+            or sum(map(int, row[6:])) != int(row[1])
+            or reference.setdefault(path, signature) != signature
+            or (name != "iaf" and digest.setdefault(path, row[5]) != row[5])):
+        raise SystemExit(f"result mismatch on {path} with {name}")
+    out.writerow([path.name, run] + row)
+    sys.stdout.flush()
+    print(path.name, run, name, row[3], row[4], file=sys.stderr, flush=True)
+
+
+digest = {}
+for run in range(1, args.runs + 1):
+    for path in args.traces:
+        rng.shuffle(methods)
+        for name in methods:
+            measure(path, run, name)
+if args.iaf:
+    for run in range(1, args.runs + 1):
+        for path in args.traces:
+            measure(path, run, "iaf")

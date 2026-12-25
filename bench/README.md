@@ -1,0 +1,136 @@
+# Reproducing the exact comparisons
+
+Run from the repository root on macOS or Linux. C++14, Make and Python 3
+cover the local methods. The optional upstream comparisons need a C compiler
+and C++17. Third-party checkouts and large input files can live outside
+this repository. Set `DATA` to an empty scratch directory with several GiB
+free. The examples assume a POSIX shell.
+
+## Inputs
+
+```sh
+DATA=$(mktemp -d)
+make test bench
+./ldv-generate local 100000000 > "$DATA/local.bin"
+./ldv-generate uniform 100000000 > "$DATA/uniform.bin"
+```
+
+Each file holds 100 million little-endian uint64 keys (800 MB). Both use
+MT19937-64 with seed 42. Uniform takes the low 16 bits. Local uses just
+the low 6 bits when the high 32 bits modulo 100 are below 95, and the low
+16 bits otherwise. The optional `loop` mode cycles through 65,536 keys.
+
+Two public traces provide independent workload types. Keep attribution
+with results and check the source terms before republishing any data.
+
+* [Twitter cluster 52](https://github.com/twitter/cache-trace) (CC BY).
+  Yang, Yue and Vinayak, *A Large Scale Analysis of Hundreds of In-Memory
+  Cache Clusters at Twitter*, OSDI 2020. Use the [libCacheSim sample](https://github.com/cacheMon/libCacheSim/blob/f7c85f8a538e62129e55e90c0ce4c0f605bd78ba/data/twitter_cluster52_10m.csv.zst).
+  Keep every request in order and extract only the object ID. Ignore
+  object sizes, times, and next-access annotations. These are keys in an
+  object cache. The experiment does not simulate a byte capacity or TTL.
+* [Memory Traces for the CXL-flash Simulator](https://zenodo.org/records/7916219)
+  (CC BY 4.0), Shao-Peng Yang, Minjae Kim, Sanghyun Nam and Juhyung Park.
+  Take the first three million records of `bert_v.trace` in `bert_v.zip`.
+  Keep the third field, the decimal virtual address, including both
+  reads and writes. See the [translator](https://github.com/spypaul/trace_translation/blob/main/Source.cpp).
+  The published stream has already been processed by the trace tools.
+  Do not assume it contains every application load or store.
+
+```sh
+git clone https://github.com/cacheMon/libCacheSim.git "$DATA/libcache"
+git -C "$DATA/libcache" checkout f7c85f8a538e62129e55e90c0ce4c0f605bd78ba
+python3 -m venv "$DATA/venv"
+"$DATA/venv/bin/python" -m pip install zstandard==0.25.0
+"$DATA/venv/bin/python" bench/twitter.py "$DATA/libcache/data/twitter_cluster52_10m.csv.zst" > "$DATA/twitter.bin"
+curl -fL 'https://zenodo.org/records/7916219/files/bert_v.zip?download=1' -o "$DATA/bert_v.zip"
+python3 bench/bert.py "$DATA/bert_v.zip" > "$DATA/bert.bin"
+```
+
+For longer public traces, [cacheMon](https://github.com/cacheMon/cache_dataset)
+hosts additional block and object datasets. Record the trace name, window,
+key granularity and any filtering. The packed oracleGeneral records have
+multiple fields and must be converted to keys before using `-f binary`.
+
+## Methods
+
+* `ldv` uses the number of references as a capacity hint. `stream` uses
+  the same LDV class starting at 4,096 with no length hint.
+* `bk` is a local implementation of [Bennett and Kruskal (1975)](https://doi.org/10.1147/rd.194.0353).
+  It stores active timestamps in 64-bit words, counts bits in a word by
+  popcount, and ascends a fixed binary count tree to the lowest common
+  ancestor. See [the binary tree description in Section 4.3.3](https://www2.eecs.berkeley.edu/Pubs/TechRpts/1987/Archive/CSD-87-374.pdf#page=48).
+* `fenwick` and `online` are two local implementations of a binary indexed
+  tree over active positions. The first allocates one counter per timestamp.
+  The second keeps one bit per position, plus one Fenwick counter per
+  completed 64-bit word. The append operation constructs one new counter
+  by combining existing partial sums, so it needs no final trace length.
+* `splay` links [libCacheSim's C splay tree](https://github.com/cacheMon/libCacheSim/blob/f7c85f8a538e62129e55e90c0ce4c0f605bd78ba/libCacheSim/dataStructure/splay.c).
+  The adapter reproduces the [stack-distance operation](https://github.com/cacheMon/libCacheSim/blob/f7c85f8a538e62129e55e90c0ce4c0f605bd78ba/libCacheSim/profiler/dist.c)
+  using the same C++ last-position map as the other per-access methods.
+  This measures the tree under the shared harness. Full libCacheSim throughput may differ.
+* `iaf` calls the authors' [Increment-and-Freeze](https://github.com/etwest/Increment-and-Freeze)
+  implementation ([SPAA 2023](https://doi.org/10.1145/3558481.3591085)).
+  The default BoundedIAF configuration accepts chunks without a practical
+  cache cutoff. A separate serial driver omits the unused OpenMP header
+  and compiles without OpenMP. It differences the cumulative hit curve to
+  recover exact position counts, and derives cold count from remaining misses.
+  This method does not emit per-access distances.
+
+The optional libraries remain in their own checkouts under their original
+licenses. The main CLI requires neither.
+
+## Running
+
+For a quick local comparison run `python3 bench/run.py "$DATA/local.bin"`.
+For the complete suite, first finish all compilation, extraction and tests.
+Then launch just one runner. It uses blocking subprocess calls, waits for
+each process to exit, and stops at the first discrepancy. Do not run
+other performance jobs concurrently.
+
+```sh
+git clone https://github.com/etwest/Increment-and-Freeze.git "$DATA/iaf"
+git -C "$DATA/iaf" checkout da5f4d368254d9d390b290b16922bf83caea987e
+make bench-splay LIBCACHE="$DATA/libcache"
+make bench-iaf IAF="$DATA/iaf"
+python3 bench/run.py --exe ./ldv-bench-splay --splay --iaf --runs 3 \
+  "$DATA/local.bin" "$DATA/uniform.bin" "$DATA/twitter.bin" "$DATA/bert.bin" > "$DATA/results.csv"
+```
+
+The runner shuffles the per-access methods deterministically with seed 42
+and runs IAF separately at the end. Each timed interval includes analyzer
+construction, input reads, analysis, histogram and any ordered checksum.
+It excludes process startup, teardown, CSV printing and trace preparation.
+For methods with per-access results, the digest is a rolling unsigned
+64-bit checksum, starting at zero and multiplying by 1099511628211 before
+adding each one-based position (UINT64_MAX for cold). This is a regression
+check. Direct comparisons with a linear LRU stack are in `make test`.
+
+`peak_mib` is the process high-water RSS at the end of analysis from
+`getrusage`. It can differ from allocated bytes due to paging and compression.
+Use medians and retain all raw runs. Timings include cached file reads.
+The runner supplies a regular file on stdin to every method to keep input
+costs comparable. Only the three pre-sized algorithms query its length.
+Check live pipe behavior separately with `make test`.
+
+For the 8 GiB Mac test machine add `--guard` to the full runner command.
+On macOS this waits for at least 30% reported by `memory_pressure -Q`
+before launching each child, with a one-minute timeout. This percentage is
+a system pressure indicator. It includes reclaimable memory. The
+driver sets and checks user-initiated QoS. The runner sets
+`MallocLargeCache=0` for child processes to release old large allocations. [Apple's scheduler](https://developer.apple.com/documentation/apple-silicon/tuning-your-code-s-performance-for-apple-silicon/)
+selects the cores. Placement on performance cores is not guaranteed.
+The driver checks peak RSS and, on macOS, current physical footprint
+before every 64th block and after analysis. At 2 GiB it stops the run.
+These checks sample memory usage. For larger traces or more distinct
+keys, estimate space before starting since a single allocation can exceed
+the threshold between samples. The guard applies only to the benchmarks.
+
+### SHA-256 of the four converted inputs
+
+```text
+f4d942b382e98351afb73e2587a3c2a3847ec4d3d1677d49f93e634c92173c14  local.bin
+aa55a2ec9b9f391da600c60ed00764ccf1b3fd7eaaeb7b59e54790d507ae0b3d  uniform.bin
+37c396dc6430415b9023a1a1c3be8b6f0c789322f85a5b78d2dde037e5b6b49d  twitter.bin
+be15ab149b81371570ce93cbf7ea86828519091de6b2181ac16c31bdfb1a56ea  bert.bin
+```

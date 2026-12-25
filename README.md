@@ -1,37 +1,83 @@
-Made by Adrian Loteanu sometime in 2013
+# Exact LRU distance vectors
 
-Fast-Least-Recently-Used-Distance-Vector-Calculation
-Algorithm that calculates the Least Recently Used Distances for an array of numbers 
-(usually memory addresses) in O(NLogN) time complexity optimized for ILP on modern CPUs. 
-Similar in concept to the Bennett Kruskal algorithm but optimized for high IPC and made to
- work for initially unknown trace sizes (streaming data from an emulator).
+Adrian Loteanu wrote the original LDV algorithm in 2013. It maintains a map
+of the most recent occurrence of each key and a hierarchy of counts over
+reference positions. A key can be an address, cache-line number, page or
+object ID. Each input value represents one access to one key. The tool
+does no alignment, filtering or address translation.
 
+## Build and run
 
-Compile with : 
-clang++ main.cpp ldv_realoc.cpp -o ldv
-or
-g++ -std=c++14 -O3 main.cpp ldv_realoc.cpp -o ldv_test
+Use a C++14 compiler and Make on macOS or Linux. Tests also use Python 3.
 
-Alternatively use the makefile
-Compile:
+```sh
 make
-Remove compiled binary:
-make clean
+make test
+./ldv --help
+printf '1 2 3 1 1 4 5 2 1\n' | ./ldv
+./ldv trace.txt -o vector.txt --distances distances.txt
+./ldv -f binary trace.bin
+cat trace.bin | ./ldv --stream -f binary -o vector.txt
+```
 
-Run a test with ./ldv
+Omit the input path or use `-` for stdin. Text is the default. Separate
+unsigned decimal or `0x` hexadecimal keys with whitespace. Leading zeros
+are decimal. Binary files are packed little-endian uint64 values without
+a header. For example, Python's `struct.pack("<Q", key)` produces one record.
+Invalid keys, read failures and partial binary records produce a nonzero exit.
 
-The relevant code is in ldv_realloc.cpp which defines the LDV analysis class.
-The simplest way to use it is as such: 
+The output is one row of 32 space-separated decimal counts in ascending
+bin order. The original histogram uses **one-based stack positions**.
+A repeated key has position 1 plus the number of distinct other keys
+since its last occurrence. Bins 0 through 30 cover positions 1, 2–3, 4–7,
+8–15, and so on. Bin 31 includes first touches and finite positions of
+at least 2^31. Counts sum to the number of references. For the example
+above, bins 0, 1, 2 and 31 are 1, 1, 2 and 5 respectively.
 
-Define an LDV analysis object
-LDVAnalysis ldv;
+`--distances FILE` writes one **zero-based reuse distance** per line in
+input order. An immediate repeat is 0. Use `--one-based` for the stack
+positions used by the histogram. First touches are always `inf`. To
+watch results before EOF, redirect the histogram and flush each distance.
 
-Simple artificial memory trace
-uint64_t trace[] = {1, 2, 3, 1, 1, 4, 5, 2, 1};
+```sh
+printf '1 2 3 1 1 4 5 2 1\n' | ./ldv --distances - --flush -o vector.txt
+# Lines read in order: inf inf inf 2 0 inf inf 4 3
+```
 
-for (uint64_t address : trace) {
-    ldv.do_transaction(address);
-}_
+Use separate destinations for the trace and both outputs. Named outputs
+are overwritten. A failed stream may leave a partial distance log.
+Per-record flushing is slower. The histogram is emitted at EOF.
 
-At the end retrieve the result:
-vector<uint64_t> actual = ldv.getDistanceVector();
+## Unknown length and memory
+
+Stdin, pipes and text files work in one pass with no pre-scan. A named
+regular binary file supplies a capacity hint from its byte length.
+`--stream` skips that hint. `--reserve N` sets an initial reference
+capacity for any format. Underestimates grow automatically.
+
+The default stream starts at 4,096 positions. At capacity, the tree doubles
+and copies each old level to the left half of its new level. The map stores
+one position per distinct key. Given N references and U unique keys, total
+time is O(N log N) under average hash table behavior and space is O(N + U).
+Unknown-length input still needs growing memory. At 100 million references
+the array alone occupies 1 GiB. Growth temporarily holds both arrays
+(1.5 GiB at the final doubling), plus the hash table.
+
+## Library
+
+```cpp
+#include "ldv_analysis.h"
+
+LDVAnalysis ldv;  // or LDVAnalysis ldv(expectedReferences);
+for (uint64_t key : trace) {
+    uint64_t position = ldv.do_transaction(key);
+    // UNSIGNED_INFINITY marks a first touch. Otherwise reuse = position - 1.
+}
+auto histogram = ldv.getDistanceVector();
+```
+
+Rebuild callers against this version. The transaction now returns the
+stack position and the cold sentinel is UINT64_MAX. Existing callers may
+ignore the return value. The original stats helpers are still available.
+See [the benchmark guide](bench/README.md) for exact comparators, trace
+sources and reproduction commands.

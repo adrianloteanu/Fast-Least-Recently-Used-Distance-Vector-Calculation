@@ -5,9 +5,9 @@
 #ifndef _LDV_ANALYSIS_INCLUDED_
 #define _LDV_ANALYSIS_INCLUDED_
 
-#define _DEFAULT_TRACE_SIZE (1<<26) // enough for ~64 million references
+#define _DEFAULT_TRACE_SIZE 4096ULL // small initial tree for unknown-length streams
 #define _DISTANCE_BINS 32
-#define UNSIGNED_INFINITY (1ULL<<31)
+#define UNSIGNED_INFINITY UINT64_MAX
 #define TRUE 1
 #define FALSE 0
 
@@ -28,20 +28,22 @@ private:
 	unordered_map<uint64_t, uint64_t> reference_map;
 
 	/*DeBruijn style table for calculating logarithms*/
-	const int conversion_table[64] = {  63,  0, 58,  1, 59, 47, 53,  2,
-    					        60, 39, 48, 27, 54, 33, 42,  3,
-    					        61, 51, 37, 40, 49, 18, 28, 20,
-    					        55, 30, 34, 11, 43, 14, 22,  4,
-    					        62, 57, 46, 52, 38, 26, 32, 41,
-    				                   50, 36, 17, 19, 29, 10, 13, 21,
-    					        56, 45, 25, 31, 35, 16,  9, 12,
-    				                   44, 24, 15,  8, 23,  7,  6,  5 };
+	const int conversion_table[64] = {
+		63,  0, 58,  1, 59, 47, 53,  2,
+		60, 39, 48, 27, 54, 33, 42,  3,
+		61, 51, 37, 40, 49, 18, 28, 20,
+		55, 30, 34, 11, 43, 14, 22,  4,
+		62, 57, 46, 52, 38, 26, 32, 41,
+		50, 36, 17, 19, 29, 10, 13, 21,
+		56, 45, 25, 31, 35, 16,  9, 12,
+		44, 24, 15,  8, 23,  7,  6,  5
+	};
 	void reallocate();
 
 public:
 	// Construction - Destruction
 	LDVAnalysis();
-	~LDVAnalysis();
+	explicit LDVAnalysis(uint64_t expectedRefs);
 
 	// Function that resets all the counters/statistics
 	void reset();
@@ -77,8 +79,8 @@ public:
 	*/
 	void updateLogArray(uint64_t position);
 
-	// Function that process a phisical address of a transaction for LDV
-	void do_transaction(uint64_t address);
+	// Returns the 1-based stack position, or UNSIGNED_INFINITY on first use.
+	uint64_t do_transaction(uint64_t address);
 
 	// Function that prints the LDV Analysis at STDOUT
 	void print_stats(unsigned core_no);
