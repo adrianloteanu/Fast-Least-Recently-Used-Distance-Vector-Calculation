@@ -4,7 +4,7 @@ CORE = ldv_realoc.cpp ldv_variants.h ldv_analysis.h utils.h
 BENCH = bench/guard.h bench/bench.cpp bench/exact.h binary.h $(CORE)
 SPLAY_DIR = $(LIBCACHE)/libCacheSim/dataStructure
 
-.PHONY: all clean test bench bench-splay
+.PHONY: all clean test unit-test bench bench-splay
 all: ldv
 
 ldv: main.cpp binary.h $(CORE)
@@ -13,7 +13,13 @@ ldv: main.cpp binary.h $(CORE)
 ldv-tests: tests/exact.cpp bench/exact.h $(CORE)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) tests/exact.cpp ldv_realoc.cpp $(LDFLAGS) -o $@
 
-test: ldv ldv-tests
+ldv-unit: tests/unit.cpp $(CORE)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) tests/unit.cpp ldv_realoc.cpp $(LDFLAGS) -o $@
+
+unit-test: ldv-unit
+	./ldv-unit
+
+test: unit-test ldv ldv-tests
 	./ldv-tests
 	python3 tests/cli.py ./ldv
 
@@ -31,7 +37,7 @@ bench-splay: ldv-generate
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -DWITH_LIBCACHE -I"$(SPLAY_DIR)" bench/bench.cpp ldv_realoc.cpp ldv-splay.o $(LDFLAGS) -o ldv-bench-splay
 
 clean:
-	rm -f ldv ldv-tests ldv-generate ldv-bench ldv-bench-splay ldv-splay.o ldv_test ldv-iaf ldv-serial.cc
+	rm -f ldv ldv-unit ldv-tests ldv-generate ldv-bench ldv-bench-splay ldv-splay.o ldv_test ldv-iaf ldv-serial.cc
 
 # The serial build does not need an OpenMP runtime. Omit its unused include
 # from a temporary copy, leaving the upstream checkout untouched.
