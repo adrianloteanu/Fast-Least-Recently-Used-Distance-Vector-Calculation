@@ -81,3 +81,31 @@ stack position and the cold sentinel is UINT64_MAX. Existing callers may
 ignore the return value. The original stats helpers are still available.
 See [the benchmark guide](bench/README.md) for exact comparators, trace
 sources and reproduction commands.
+
+## Experimental LDV variants
+
+The published [baseline](https://github.com/adrianloteanu/Fast-Least-Recently-Used-Distance-Vector-Calculation/commit/41b9397a78cf99b74ea0bd4d207d29dce5c01fa0)
+remains the default. Choose a variant with `--algorithm NAME` before
+reading a trace. All variants support `--stream`, `--reserve`, and exact
+per-key output, including flushed responses before EOF.
+
+| Name | Change from baseline |
+| --- | --- |
+| `baseline` | Original counter hierarchy and two full updates |
+| `packed` | Store 64 active timestamps per word, count set bits at the edge |
+| `pruned` | Skip the shared part of both update paths |
+| `unrolled` | Issue four levels of each counter update per loop iteration |
+| `packed-pruned` | Pack the leaves and skip shared counters |
+| `combined` | Pack, prune and unroll |
+
+```sh
+./ldv --algorithm packed-pruned --stream -f binary trace.bin
+printf '7 8 7 7\n' | ./ldv --algorithm packed --distances - -o bins.txt
+```
+
+The variants are defined in `ldv_variants.h` and implemented alongside
+the original code for equivalent compiler visibility. In packed mode
+the minimum capacity is 256 positions. At 100 million references the
+two arrays together use 32 MiB at final capacity, excluding the map.
+All methods still use space proportional to the number of references
+plus the number of distinct keys. See [benchmark instructions](bench/README.md).

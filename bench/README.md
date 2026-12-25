@@ -134,3 +134,36 @@ aa55a2ec9b9f391da600c60ed00764ccf1b3fd7eaaeb7b59e54790d507ae0b3d  uniform.bin
 37c396dc6430415b9023a1a1c3be8b6f0c789322f85a5b78d2dde037e5b6b49d  twitter.bin
 be15ab149b81371570ce93cbf7ea86828519091de6b2181ac16c31bdfb1a56ea  bert.bin
 ```
+
+## Comparing individual LDV changes
+
+Add `--variants` to include three individual changes and two combinations.
+All five start with 4,096 positions and receive no trace length. Compare
+to `stream` for the effect of each change. The `ldv` row is a separate
+reference showing the baseline with a known length. The same driver
+validates every count and every available order-sensitive digest.
+
+```sh
+python3 bench/run.py --guard --variants --exe ./ldv-bench-splay --splay --iaf --runs 3 \
+  "$DATA/local.bin" "$DATA/uniform.bin" "$DATA/twitter.bin" "$DATA/bert.bin" > "$DATA/variants.csv"
+```
+
+* `packed` replaces the lower levels with active-position bitmaps. Popcount
+  processes the suffix of the old pair of words. The original interval
+  calculation counts the remaining full pairs through the current pair.
+  The current bit is inserted after the query, so rounding up the right
+  endpoint includes only zeros.
+* `pruned` starts the two top-down updates at the children of the lowest
+  common ancestor. The highest differing bit of the old and new positions
+  determines the span. If both are in one pair no aggregate count changes.
+  Cold references always update the entire path.
+* `unrolled` spells out four independent levels in each update loop, with a
+  scalar remainder. This tests the wall-clock effect of manual scheduling.
+  The comparison does not collect hardware performance counters.
+* `packed-pruned` adds pruning to packing. `combined` adds unrolling to
+  that pair. Compare these consecutive steps to test interactions.
+
+The CLI can also pre-size each variant. The benchmark intentionally tests
+the unknown-length case for all experimental methods. The method names
+in the CSV match the CLI names except `ldv` and `stream`, which both refer
+to `--algorithm baseline` with different capacity hints.

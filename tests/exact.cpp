@@ -1,19 +1,40 @@
-#include "../ldv_analysis.h"
+#include "../ldv_variants.h"
 #include "../bench/exact.h"
 #include <algorithm>
 #include <random>
 #include <stdexcept>
 
 using U = uint64_t;
+template<class Variant>
+void checkVariant(const vector<U> &trace, const vector<U> &distances,
+                  const vector<U> &bins, const char *name) {
+    for (U hint : {U(4), U(trace.size())}) {
+        Variant v(hint);
+        for (size_t i = 0; i < trace.size(); ++i) {
+            if (v.do_transaction(trace[i]) != distances[i])
+                throw runtime_error(string(name) + " mismatch at " + to_string(i));
+        }
+        if (v.getProcessedRefs() != trace.size() || v.getDistanceVector() != bins)
+            throw runtime_error(string(name) + " histogram mismatch");
+        v.reset();
+        if (v.getProcessedRefs() || v.getDistanceVector() != vector<U>(32))
+            throw runtime_error(string(name) + " reset failed");
+        for (size_t i = 0; i < min<size_t>(trace.size(), 300); ++i)
+            if (v.do_transaction(trace[i]) != distances[i])
+                throw runtime_error(string(name) + " stale state after reset");
+    }
+}
+
 void check(const vector<U> &trace) {
     LDVAnalysis stream(4), sized(trace.size());
     exact::Analyzer<exact::BennettKruskal> bk(trace.size());
     exact::Analyzer<exact::Fenwick> fenwick(trace.size());
     exact::Analyzer<exact::Online> online(0);
-    vector<U> stack, bins(32);
+    vector<U> stack, bins(32), distances;
     for (U key : trace) {
         auto p = find(stack.begin(), stack.end(), key);
         U expected = p == stack.end() ? UINT64_MAX : U(p - stack.begin()) + 1;
+        distances.push_back(expected);
         if (p != stack.end()) stack.erase(p);
         stack.insert(stack.begin(), key);
         unsigned bin = 0;
@@ -24,6 +45,11 @@ void check(const vector<U> &trace) {
             online.do_transaction(key) != expected)
             throw runtime_error("distance mismatch at reference " + to_string(stream.getProcessedRefs()));
     }
+    checkVariant<LDVPacked>(trace, distances, bins, "packed");
+    checkVariant<LDVPruned>(trace, distances, bins, "pruned");
+    checkVariant<LDVUnrolled>(trace, distances, bins, "unrolled");
+    checkVariant<LDVPackedPruned>(trace, distances, bins, "packed-pruned");
+    checkVariant<LDVCombined>(trace, distances, bins, "combined");
     for (auto a : {&stream, &sized}) {
         if (a->getProcessedRefs() != trace.size() || a->getDistanceVector() != bins)
             throw runtime_error("counter mismatch");

@@ -12,6 +12,7 @@ import sys
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("traces", nargs="+", type=pathlib.Path)
 parser.add_argument("--exe", default="./ldv-bench")
+parser.add_argument("--variants", action="store_true", help="include five streaming LDV variants")
 parser.add_argument("--splay", action="store_true")
 parser.add_argument("--runs", type=int, default=3)
 parser.add_argument("--iaf", action="store_true", help="also run ./ldv-iaf after the other measurements")
@@ -25,6 +26,8 @@ if args.guard:
 if args.runs < 1:
     parser.error("--runs must be positive")
 methods = ["ldv", "stream", "bk", "fenwick", "online"]
+if args.variants:
+    methods.extend(["packed", "pruned", "unrolled", "packed-pruned", "combined"])
 if args.splay:
     methods.append("splay")
 out = csv.writer(sys.stdout, lineterminator="\n")

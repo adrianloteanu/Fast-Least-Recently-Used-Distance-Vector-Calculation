@@ -56,20 +56,36 @@ with tempfile.TemporaryDirectory() as folder:
     src.write_bytes(raw[:-1])
     run("-f", "binary", src, ok=False)
 
+    run("--algorithm", "invalid", data=text, ok=False)
+    # Different word offsets, multiple growth events and a late reuse.
+    long_trace = (raw * 1000 + struct.pack("<Q", 0) + raw * 1000 + struct.pack("<Q", 0))
+    src.write_bytes(long_trace)
+    reference = run("-f", "binary", "-d", debug, src)
+    distances = debug.read_bytes()
+    algorithms = ["baseline", "packed", "pruned", "unrolled", "packed-pruned", "combined"]
+    for algo in algorithms:
+        args = ["--algorithm", algo, "-f", "binary", "-d", debug]
+        assert run(*args, "--stream", data=long_trace) == reference
+        assert debug.read_bytes() == distances
+        assert run(*args, src) == reference
+        assert debug.read_bytes() == distances
+        assert run("--algorithm", algo, data=text) == result
+
     # Verify live results before EOF, including a split uint64.
-    for fmt, parts in [("binary", [raw[:3], raw[3:8], raw[:8]]), ("text", [b"1", b" ", b"1\n"])]:
-        with subprocess.Popen([exe, "--stream", "-f", fmt, "--flush", "-d", "-", "-o", hist],
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
-            try:
-                for part, want in zip(parts, [None, b"inf\n", b"0\n"]):
-                    p.stdin.write(part)
-                    p.stdin.flush()
-                    if want:
-                        assert select.select([p.stdout], [], [], 5)[0], "no live distance"
-                        assert p.stdout.readline() == want
-                p.stdin.close()
-                assert p.wait(timeout=5) == 0
-            finally:
-                if p.poll() is None:
-                    p.kill()
+    for algo in algorithms:
+        for fmt, parts in [("binary", [raw[:3], raw[3:8], raw[:8]]), ("text", [b"1", b" ", b"1\n"])]:
+            with subprocess.Popen([exe, "--algorithm", algo, "--stream", "-f", fmt, "--flush", "-d", "-", "-o", hist],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+                try:
+                    for part, want in zip(parts, [None, b"inf\n", b"0\n"]):
+                        p.stdin.write(part)
+                        p.stdin.flush()
+                        if want:
+                            assert select.select([p.stdout], [], [], 5)[0], "no live distance"
+                            assert p.stdout.readline() == want
+                    p.stdin.close()
+                    assert p.wait(timeout=5) == 0
+                finally:
+                    if p.poll() is None:
+                        p.kill()
 print("CLI files, pipes, live output and invalid input passed")
