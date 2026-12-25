@@ -10,3 +10,4 @@ __pycache__/
 /ldv-serial.cc
 
 .DS_Store
+/ldv-unit
