@@ -366,3 +366,156 @@ template class LDVVariant<false, false, true>;
 template class LDVVariant<true, true, true>;
 template class LDVVariant<true, true, false>;
 template class LDVVariant<true, true, true, true>;
+
+#include "ldv_aligned.h"
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
+template<unsigned Width, bool Neon, bool Compact>
+LDVAligned<Width, Neon, Compact>::LDVAligned(U expected)
+    : LDVAnalysis(expected / half + (expected % half != 0)),
+      words((N / 2) * (Width / 64)) {}
+
+template<unsigned Width, bool Neon, bool Compact>
+void LDVAligned<Width, Neon, Compact>::reset() {
+    LDVAnalysis::reset();
+    fill(words.begin(), words.end(), 0);
+    cursor = rebuilds = 0;
+}
+
+template<unsigned Width, bool Neon, bool Compact>
+uint64_t LDVAligned<Width, Neon, Compact>::suffix(U prev) const {
+    U w = prev / 64;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    if (Neon) {
+        // Keep the bit for prev itself. Drop earlier lanes, mask the
+        // partial lane, then count all selected bytes in parallel.
+        const U *p = words.data() + (prev / Width) * (Width / 64);
+        U partial = UINT64_MAX << (prev % 64);
+        uint64x2_t mask = {(w & 1) ? 0 : partial, (w & 1) ? partial : UINT64_MAX};
+        uint64x2_t lo = vld1q_u64(p);
+        if (Width == 128) {
+            uint64x2_t live = vandq_u64(lo, mask);
+            return vaddlvq_u8(vcntq_u8(vreinterpretq_u8_u64(live)));
+        }
+        uint64x2_t hi = vld1q_u64(p + 2);
+        uint64x2_t first = vdupq_n_u64((w & 2) ? 0 : UINT64_MAX);
+        lo = vandq_u64(lo, vandq_u64(mask, first));
+        hi = vandq_u64(hi, vorrq_u64(mask, first));
+        uint8x16_t sum = vaddq_u8(vcntq_u8(vreinterpretq_u8_u64(lo)),
+                                 vcntq_u8(vreinterpretq_u8_u64(hi)));
+        return vaddlvq_u8(sum); // widen: 256 live positions are possible
+    }
+#endif
+    U d = __builtin_popcountll(words[w] >> (prev % 64));
+    if (Width >= 128 && !(w & 1)) d += __builtin_popcountll(words[w + 1]);
+    if (Width == 256 && !(w & 2)) {
+        U tail = (w & ~U(3)) + 2;
+        d += __builtin_popcountll(words[tail]) + __builtin_popcountll(words[tail + 1]);
+    }
+    return d;
+}
+
+template<unsigned Width, bool Neon, bool Compact>
+uint64_t LDVAligned<Width, Neon, Compact>::query(U prev, U now) const {
+    U d = suffix(prev);
+    // Identical aligned suffix scan, measured in half-blocks. The current
+    // bit is still unset, so overshooting the end adds only zeros.
+    U first = (prev / half | 1) + 1;
+    U end = (now / half | 1) + 1;
+    if (first == end) return d;
+    if (end - first == 2) return d + logArray[N / 2 - 2 + first / 2];
+    while (first < end) {
+        d += logArray[((N + first) >> __builtin_ctzll(first)) - 2];
+        first += first & -first;
+    }
+    return d;
+}
+
+// Reuse the counter array as scratch for the inclusive live count at
+// each leaf. Every key keeps its rank among live timestamps. No ordering
+// or hash iteration assumptions, sorting, or extra trace storage needed.
+template<unsigned Width, bool Neon, bool Compact>
+void LDVAligned<Width, Neon, Compact>::compact() {
+    U live = 0;
+    for (U b = 0; b < N / 2; ++b) {
+        live += suffix(b * Width);
+        logArray[b] = live;
+    }
+    for (auto &kv : reference_map) {
+        U old = kv.second;
+        kv.second = logArray[old / Width] - suffix(old);
+    }
+
+    // Rebuild a dense prefix. At most a quarter of the array is live,
+    // so each level has room for the boundary counter even if it is zero.
+    fill(words.begin(), words.end(), 0);
+    fill_n(words.begin(), live / 64, UINT64_MAX);
+    words[live / 64] = (U(1) << (live % 64)) - 1;
+    fill(logArray.begin(), logArray.end(), 0);
+    U span = Width;
+    for (U width = N / 2; width >= 2; width /= 2, span *= 2) {
+        U full = live / span;
+        fill_n(logArray.begin() + (width - 2), full, span);
+        logArray[width - 2 + full] = live % span;
+    }
+    cursor = live;
+    // Short-gap shortcuts must describe the new dense sequence.
+    An_1 = (live >= 1);
+    An_2 = (live >= 2);
+    ++rebuilds;
+}
+
+template<unsigned Width, bool Neon, bool Compact>
+uint64_t LDVAligned<Width, Neon, Compact>::do_transaction(U address) {
+    U i = Compact ? cursor : addressesSoFar;
+    if (i == N * half) {
+        if (Compact && reference_map.size() <= i / 4) {
+            compact();
+            i = cursor;
+        } else {
+            if (N >= UINT64_MAX / Width) throw length_error("trace capacity exhausted");
+            words.resize(words.size() * 2);
+            reallocate();
+        }
+    }
+
+    auto entry = reference_map.emplace(address, i);
+    U d = UNSIGNED_INFINITY;
+    U p = N / 2 + i / Width;
+    if (!entry.second) {
+        U prev = entry.first->second;
+        U gap = i - prev;
+        if (gap <= 2) d = gap;
+        else if (gap == 3) d = 1 + An_1 + An_2;
+        else d = query(prev, i);
+
+        An_2 = (gap != 1);
+        words[prev / 64] &= ~(U(1) << (prev % 64));
+        // Walk both paths together. Every shared ancestor has net delta
+        // zero. Neither the root nor the shared part is read or written.
+        for (U q = N / 2 + prev / Width; q != p; q >>= 1, p >>= 1) {
+            --logArray[q - 2];
+            ++logArray[p - 2];
+        }
+        entry.first->second = i;
+    } else {
+        An_2 = 1;
+        for (; p > 1; p >>= 1) ++logArray[p - 2];
+    }
+    An_1 = 1;
+    words[i / 64] |= U(1) << (i % 64);
+    ++addressesSoFar;
+    if (Compact) cursor = i + 1;
+    ++distanceVector[min<U>(log2_64(d), _DISTANCE_BINS - 1)];
+    return d;
+}
+
+template class LDVAligned<128>;
+template class LDVAligned<64>;
+template class LDVAligned<256>;
+template class LDVAligned<128, true>;
+template class LDVAligned<256, true>;
+template class LDVAligned<128, false, true>;
+template class LDVAligned<256, true, true>;

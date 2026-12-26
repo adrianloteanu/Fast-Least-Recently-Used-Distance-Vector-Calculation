@@ -7,9 +7,9 @@ including a pipe from an emulator.
 
 Adrian Loteanu wrote the original algorithm in 2013. The
 [baseline implementation](https://github.com/adrianloteanu/Fast-Least-Recently-Used-Distance-Vector-Calculation/commit/41b9397a78cf99b74ea0bd4d207d29dce5c01fa0)
-remains the default. This experimental branch adds six streaming modes
-to the six published implementations. See the [investigation](bench/results/LDV-investigation.md)
-and [reproduction guide](bench/FOCUS.md).
+remains the default. This experimental branch adds streaming algorithms
+and [comparative measurements](bench/results/LDV-aligned-study.md).
+See the [benchmark guide](bench/README.md) for reproduction steps.
 
 ## Quick start
 
@@ -95,7 +95,7 @@ The counts sum to the number of references.
 
 ## Choosing an implementation
 
-All twelve modes support streaming, capacity hints and live distance output.
+All 19 modes support streaming, capacity hints and live distance output.
 They maintain a map of last occurrences and a hierarchy of counts over
 reference positions.
 
@@ -108,49 +108,72 @@ reference positions.
 | `packed-pruned` | Combine packing and pruning. |
 | `combined` | Combine packing, pruning and unrolling. |
 | `scan` | Keep the combined algorithm and replace its general interval query with an aligned scan. |
+| `parent` | Scan with paired parent-index updates and 128-position leaves. |
+| `narrow`, `wide` | Use 64 or 256 positions per leaf with the same updates. |
+| `neon`, `neon256` | Count the suffix of a 128- or 256-position leaf with AArch64 NEON. |
+| `compact`, `compact256` | Reclaim stale positions in `parent` or `neon256` on sparse streams. |
 | `fused` | Count and update in one bottom-up walk on a growing tree. |
 | `suffix` | Store just right-child counts in a mirrored binary indexed tree. |
 | `deferred` | Maintain Fenwick counts over completed 128-position blocks. |
 | `adjacent` | Add a shortcut for a reuse in the immediately preceding block. |
 | `flat` | Use the adjacent kernel with a flat last-position map. |
 
-Try `./ldv --stream -f binary --algorithm scan trace.bin` for the
-smallest change to the original design. For the fastest median among
-the tested LDV and hybrid modes, try `--algorithm flat`. The latter
-uses a Fenwick-based index and can need more memory when the key map
-grows. See [the measurements](bench/results/LDV-investigation.md) and
-the [earlier baseline study](bench/results/LDV-optimizations.md).
+To try the wider aligned scan with live input, run
+
+```sh
+./ldv --stream -f binary --algorithm neon256 < trace.bin
+./ldv --stream -f binary --algorithm compact256 trace.bin
+```
+
+The NEON modes fall back to ordinary C++ population counts on other
+architectures. Use `compact256` for long streams with a limited set of
+keys if occasional pauses are acceptable. Use `neon256` to avoid those
+repacking pauses. Both can pause for allocation and growth. See the
+[aligned scan results](bench/results/LDV-aligned-study.md), the
+[earlier hybrid comparison](bench/results/LDV-investigation.md) and
+[baseline study](bench/results/LDV-optimizations.md).
 
 ### Capacity and memory
 
 Stdin, text files and pipes work in one pass without a pre-scan. A named
 regular binary file supplies its length as a hint. The default streaming
 capacity is 4,096 references. The capacity rounds up to a power of two
-and doubles as needed. Underestimates are safe. Minimum capacity is four
-positions in the ordinary layout, 256 in the packed LDV layout including
-`scan`, and 4,096 for the new block-based kernels.
+and normally doubles as needed. Underestimates are safe. Minimum capacity
+is four positions in the ordinary layout, 256 in the original packed LDV
+layout including `scan`, twice the leaf width for the parent-index modes,
+and 4,096 for the fused and Fenwick-based implementations.
 
-For N references and U distinct keys, total time is O(N log N) under
-average hash table behavior, and space is O(N + U). Streaming avoids
-storing the input trace, but the analysis state grows. At 100 million
-references the unpacked counter array occupies 1 GiB. The packed LDV arrays
-and the fused tree each use 32 MiB. The suffix, deferred, adjacent
-and flat trees use 24 MiB at this length. Add the last-occurrence map
-and allow room for both old and new storage during growth. The CLI has
+At capacity, `compact` and `compact256` check whether at most one quarter
+of the positions are still live. If so, they renumber the last occurrences
+in their existing order and reuse the remaining space. Otherwise they
+double the capacity. Use `--stream` on a named binary file to benefit from
+this policy. A full-length hint can preallocate space for the entire input.
+
+For N references and U distinct keys, ordinary LDV uses O(N + U) space
+and O(N log N) time under average hash table behavior. With the default
+streaming hint, compacting LDV uses O(U + 1) space. Every rebuild takes
+linear time in capacity and frees at least three quarters of the slots.
+It preserves exact distances and emits results before EOF.
+
+At 100 million references with no compaction, the unpacked counters use
+1 GiB. The packed LDV and fused arrays use 32 MiB at 128 positions per
+leaf. The 64- and 256-position parent-index layouts use 48 and 24 MiB.
+The suffix, deferred, adjacent and flat trees use 24 MiB. Add the map and
+allow room for old and new arrays during growth. The CLI has
 no automatic memory limit. The optional benchmark guard applies only
 to the benchmark processes.
 
 ## Tests and benchmarks
 
 ```sh
-make unit-test   # C++ only, all twelve implementations
+make unit-test   # C++ only, all 19 implementations
 make test        # Also run exhaustive, randomized and CLI tests. Requires Python 3.
 make bench       # Build the local comparison driver and trace generator
 make clean       # Remove generated executables and object files
 ```
 
 The unit tests exercise the original example, short gaps, full-width
-keys, histogram boundaries, growth and reset. The extended tests compare
+keys, histogram boundaries, growth, compaction and reset. The extended tests compare
 every distance with a simple LRU stack and check live pipe output before
 EOF. See the [benchmark guide](bench/README.md) for the two optional
 upstream comparisons, public trace sources and serial reproduction commands.
@@ -160,7 +183,9 @@ upstream comparisons, public trace sources and serial reproduction commands.
 Compile the caller together with `ldv_realoc.cpp`. Include
 `ldv_analysis.h` for the baseline, `ldv_variants.h` for the original variants
 and `LDVScan`, or `ldv_stream.h` for `LDVFused`, `LDVSuffix`, `LDVDeferred`,
-`LDVAdjacent` and `LDVFlat`.
+`LDVAdjacent` and `LDVFlat`. The header `ldv_aligned.h` exposes
+`LDVParent`, `LDVNarrow`, `LDVWide`, `LDVNeon`, `LDVNeonWide`,
+`LDVCompact` and `LDVCompactWide`.
 
 ```cpp
 #include "ldv_variants.h"

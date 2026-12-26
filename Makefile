@@ -1,6 +1,6 @@
 CXXFLAGS ?= -std=c++14 -O3 -Wall -Wextra
 CFLAGS ?= -O3
-CORE = ldv_realoc.cpp ldv_variants.h ldv_stream.h ldv_analysis.h utils.h
+CORE = ldv_realoc.cpp ldv_variants.h ldv_stream.h ldv_aligned.h ldv_analysis.h utils.h
 BENCH = bench/guard.h bench/bench.cpp bench/exact.h binary.h $(CORE)
 SPLAY_DIR = $(LIBCACHE)/libCacheSim/dataStructure
 
@@ -28,6 +28,9 @@ bench: ldv-bench ldv-generate
 ldv-bench: $(BENCH)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) bench/bench.cpp ldv_realoc.cpp $(LDFLAGS) -o $@
 
+ldv-events: bench/events.cpp bench/guard.h binary.h $(CORE)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< ldv_realoc.cpp $(LDFLAGS) -o $@
+
 ldv-work: bench/work.cpp bench/guard.h binary.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(LDFLAGS) -o $@
 
@@ -40,7 +43,7 @@ bench-splay: ldv-generate
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -DWITH_LIBCACHE -I"$(SPLAY_DIR)" bench/bench.cpp ldv_realoc.cpp ldv-splay.o $(LDFLAGS) -o ldv-bench-splay
 
 clean:
-	rm -f ldv ldv-work ldv-unit ldv-tests ldv-generate ldv-bench ldv-bench-splay ldv-splay.o ldv_test ldv-iaf ldv-serial.cc
+	rm -f ldv ldv-events ldv-work ldv-unit ldv-tests ldv-generate ldv-bench ldv-bench-splay ldv-splay.o ldv_test ldv-iaf ldv-serial.cc
 
 # The serial build does not need an OpenMP runtime. Omit its unused include
 # from a temporary copy, leaving the upstream checkout untouched.

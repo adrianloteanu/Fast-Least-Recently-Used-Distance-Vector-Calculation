@@ -1,4 +1,5 @@
 #include "ldv_variants.h"
+#include "ldv_aligned.h"
 #include "ldv_stream.h"
 #include "binary.h"
 
@@ -19,7 +20,8 @@ Read unsigned 64-bit keys from TRACE or stdin. Emit 32 space-separated counts.
       --one-based            Emit stack positions instead (immediate repeat = 1)
       --algorithm NAME       baseline (default), packed, pruned, unrolled,
                              packed-pruned, combined, scan, fused, suffix,
-                             deferred, adjacent or flat
+                             deferred, adjacent, flat, parent, narrow, wide,
+                             neon, neon256, compact or compact256
       --stream               Grow on demand, even for a regular binary file
       --reserve N            Initial capacity hint in references
       --flush                Flush each debug distance for live consumers
@@ -201,6 +203,13 @@ int main(int argc, char **argv) try {
     if (o.algorithm == "packed-pruned") return analyze<LDVPackedPruned>(o, in, hint);
     if (o.algorithm == "combined") return analyze<LDVCombined>(o, in, hint);
     if (o.algorithm == "scan") return analyze<LDVScan>(o, in, hint);
+    if (o.algorithm == "compact256") return analyze<LDVCompactWide>(o, in, hint);
+    if (o.algorithm == "compact") return analyze<LDVCompact>(o, in, hint);
+    if (o.algorithm == "neon256") return analyze<LDVNeonWide>(o, in, hint);
+    if (o.algorithm == "neon") return analyze<LDVNeon>(o, in, hint);
+    if (o.algorithm == "wide") return analyze<LDVWide>(o, in, hint);
+    if (o.algorithm == "narrow") return analyze<LDVNarrow>(o, in, hint);
+    if (o.algorithm == "parent") return analyze<LDVParent>(o, in, hint);
     if (o.algorithm == "fused") return analyze<LDVFused>(o, in, hint);
     if (o.algorithm == "suffix") return analyze<LDVSuffix>(o, in, hint);
     if (o.algorithm == "deferred") return analyze<LDVDeferred>(o, in, hint);

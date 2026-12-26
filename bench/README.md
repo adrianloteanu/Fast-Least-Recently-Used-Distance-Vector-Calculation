@@ -167,3 +167,64 @@ The CLI can also pre-size each variant. The benchmark intentionally tests
 the unknown-length case for all experimental methods. The method names
 in the CSV match the CLI names except `ldv` and `stream`, which both refer
 to `--algorithm baseline` with different capacity hints.
+
+## Comparing aligned scans
+
+Use the build instructions for `bench-splay` and `bench-iaf` above and the same
+four input files. Finish builds, tests and trace conversion first. Run each
+command to completion before starting the next one.
+
+```sh
+make test bench ldv-events
+python3 bench/run.py --aligned --guard --exe ./ldv-bench-splay --splay --iaf --runs 5 \
+  "$DATA/local.bin" "$DATA/uniform.bin" "$DATA/twitter.bin" "$DATA/bert.bin" > "$DATA/aligned.csv"
+python3 bench/run.py --events --guard --runs 1 \
+  "$DATA/local.bin" "$DATA/uniform.bin" "$DATA/twitter.bin" "$DATA/bert.bin" > "$DATA/events.csv"
+```
+
+For a dependency-free comparison omit `--exe ./ldv-bench-splay --splay --iaf`.
+The aligned suite uses the 4,096-position streaming default for the LDV
+experiments. Only `fenwick`, `bk` and `bk-flat` look up the input length.
+The ordinary comparisons use the same standard last-position map. The
+`flat`, `bk-flat` and `online-flat` controls use the flat map from the
+[previous study](FOCUS.md). IAF computes an aggregate histogram separately.
+
+| Experiment | Compare with | Change |
+| --- | --- | --- |
+| `parent` | `scan` | Shift both update indices upward together, stopping where they meet. |
+| `narrow`, `wide` | `parent` | Change the 128-position leaf to 64 or 256 positions. |
+| `neon`, `neon256` | `parent`, `wide` respectively | Explicit AArch64 NEON suffix counts for the same leaf width. |
+| `compact`, `compact256` | `parent`, `neon256` respectively | Reuse space when at most 25% of positions are still live. |
+
+The separate event replay checks the ordered digest across four methods and
+times only the transaction that crosses each capacity boundary. Each CSV row
+contains its one-based reference number, event kind, capacity in positions
+after the event, duration in microseconds and final digest for that replay.
+An input that never fills the starting capacity produces no event rows.
+The event timer includes the ordinary lookup and update on that reference.
+The throughput driver has no event timer or per-access maintenance probe.
+
+See [the aligned scan study](results/LDV-aligned-study.md),
+[raw trials](results/LDV-aligned-runs.csv) and
+[maintenance events](results/LDV-aligned-events.csv).
+
+On macOS you can prefix a runner command with `caffeinate -i` to inhibit
+idle sleep for the duration of the command. The archived study keeps the
+[original rounds affected by sleep](results/LDV-aligned-replaced.csv)
+separate from the five reported repetitions.
+
+To reproduce the [logical counter writes](results/LDV-aligned-updates.csv),
+run the following outside the timed suite. The columns count references,
+first touches, writes in the original hierarchy before and after pruning,
+unpruned packed writes, paired 128- and 256-position writes, then repeats
+within the same 128- or 256-position leaf. No bitmap, map or resize writes
+are included. The 128-position totals can be checked against `ldv_writes`
+in [the earlier replay](results/LDV-work.csv).
+
+```sh
+make ldv-work
+for name in local uniform twitter bert; do
+    printf '%s,' "$name"
+    LDV_BENCH_GUARD=1 MallocLargeCache=0 ./ldv-work --updates < "$DATA/$name.bin"
+done
+```

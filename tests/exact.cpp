@@ -1,4 +1,5 @@
 #include "../ldv_variants.h"
+#include "../ldv_aligned.h"
 #include "../ldv_stream.h"
 #include "../bench/exact.h"
 #include <algorithm>
@@ -52,6 +53,13 @@ void check(const vector<U> &trace) {
     checkVariant<LDVPackedPruned>(trace, distances, bins, "packed-pruned");
     checkVariant<LDVCombined>(trace, distances, bins, "combined");
     checkVariant<LDVScan>(trace, distances, bins, "scan");
+    checkVariant<LDVCompactWide>(trace, distances, bins, "compact256");
+    checkVariant<LDVCompact>(trace, distances, bins, "compact");
+    checkVariant<LDVNeonWide>(trace, distances, bins, "neon256");
+    checkVariant<LDVNeon>(trace, distances, bins, "neon");
+    checkVariant<LDVWide>(trace, distances, bins, "wide");
+    checkVariant<LDVNarrow>(trace, distances, bins, "narrow");
+    checkVariant<LDVParent>(trace, distances, bins, "parent");
     checkVariant<LDVAdjacent>(trace, distances, bins, "adjacent");
     checkVariant<LDVSuffix>(trace, distances, bins, "suffix");
     checkVariant<LDVFlat>(trace, distances, bins, "flat");

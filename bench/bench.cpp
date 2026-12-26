@@ -1,6 +1,7 @@
 #include "../binary.h"
 #include "guard.h"
 #include "../ldv_variants.h"
+#include "../ldv_aligned.h"
 #include "../ldv_stream.h"
 #include "exact.h"
 #include <array>
@@ -47,6 +48,10 @@ struct Results {
     void consume(ldv_stream::Analyzer<Tree, Map> &a, U key) {
         record(a.do_transaction(key));
     }
+    template<unsigned W, bool V, bool C>
+    void consume(LDVAligned<W,V,C> &a, U key) {
+        record(a.do_transaction(key));
+    }
     void consume(LDVAnalysis &a, U key) {
         record(a.do_transaction(key)); // LDV already accumulates its bins
     }
@@ -55,6 +60,8 @@ struct Results {
     void finish(LDVVariant<P,C,I,S> &a) { readBins(a); }
     template<class Tree, class Map>
     void finish(ldv_stream::Analyzer<Tree, Map> &a) { readBins(a); }
+    template<unsigned W, bool V, bool C>
+    void finish(LDVAligned<W,V,C> &a) { readBins(a); }
     void finish(LDVAnalysis &a) { readBins(a); }
     template<class Analyzer>
     void readBins(Analyzer &a) {
@@ -100,6 +107,13 @@ int main(int argc, char **argv) try {
     else if (method == "combined") run<LDVCombined>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "suffix") run<LDVSuffix>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "scan") run<LDVScan>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "compact256") run<LDVCompactWide>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "compact") run<LDVCompact>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "neon256") run<LDVNeonWide>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "neon") run<LDVNeon>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "wide") run<LDVWide>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "narrow") run<LDVNarrow>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "parent") run<LDVParent>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "fused") run<LDVFused>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "deferred") run<LDVDeferred>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "adjacent") run<LDVAdjacent>(method, _DEFAULT_TRACE_SIZE);

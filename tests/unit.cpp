@@ -1,4 +1,5 @@
 #include "../ldv_variants.h"
+#include "../ldv_aligned.h"
 #include "../ldv_stream.h"
 #include <cstdint>
 #include <iostream>
@@ -78,6 +79,38 @@ void growthAndReset() {
 }
 
 template<class Analyzer>
+void checkCompaction() {
+    // Arrange duplicate final keys just before repacking, then reuse
+    // the third-newest key. Test both sides of the 25% threshold.
+    for (Key keys : {1, 2, 3, 63, 64, 65, 127, 128, 255, 256, 257, 1024, 1025}) {
+        Analyzer a(4096);
+        LDVAnalysis control;
+        for (Key i = 0; i < 26000; ++i) {
+            Key key = i % keys;
+            if (i == 4095) key = 4094 % keys;
+            if (i == 4096) key = 4092 % keys;
+            require(a.do_transaction(key) == control.do_transaction(key), "relabel changed rank");
+            if (i == 4096) {
+                require(a.getCompactions() == (keys <= 1024 ? 1u : 0u), "wrong growth policy");
+                require(a.getCurrentInternalSize() == (keys <= 1024 ? 4096u : 8192u), "capacity");
+            }
+        }
+        require(a.getCompactions() > 1 && a.getProcessedRefs() == 26000, "repeated compaction");
+        require(a.getDistanceVector() == control.getDistanceVector(), "compaction histogram");
+        a.reset();
+        require(!a.getCompactions() && a.do_transaction(0) == cold, "reset after compaction");
+    }
+    // Preserve a dormant key through multiple repacks, then force growth.
+    Analyzer a(4096);
+    LDVAnalysis control;
+    for (Key i = 0; i < 24000; ++i) {
+        Key key = (i == 0 || i == 23999) ? 0 : (i < 12000 ? 1 + i % 31 : i);
+        require(a.do_transaction(key) == control.do_transaction(key), "growth after compaction");
+    }
+    require(a.getCompactions() >= 2 && a.getCurrentInternalSize() > 4096, "mixed workload");
+}
+
+template<class Analyzer>
 void run(const std::string &name) {
     try {
         referenceExample<Analyzer>();
@@ -92,6 +125,8 @@ void run(const std::string &name) {
 }
 
 int main() try {
+    checkCompaction<LDVCompact>();
+    checkCompaction<LDVCompactWide>();
     run<LDVAnalysis>("baseline");
     run<LDVPacked>("packed");
     run<LDVPruned>("pruned");
@@ -99,6 +134,13 @@ int main() try {
     run<LDVPackedPruned>("packed-pruned");
     run<LDVCombined>("combined");
     run<LDVScan>("scan");
+    run<LDVCompactWide>("compact256");
+    run<LDVCompact>("compact");
+    run<LDVNeonWide>("neon256");
+    run<LDVNeon>("neon");
+    run<LDVWide>("wide");
+    run<LDVNarrow>("narrow");
+    run<LDVParent>("parent");
     run<LDVAdjacent>("adjacent");
     run<LDVSuffix>("suffix");
     run<LDVFlat>("flat");
