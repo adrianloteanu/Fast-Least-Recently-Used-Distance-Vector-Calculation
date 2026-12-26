@@ -15,3 +15,5 @@ __pycache__/
 /ldv-events
 /ldv-compaction-work
 /ldv-locality
+/ldv-champsim
+/ldv-crossover-work

@@ -4,16 +4,21 @@
 #include <random>
 
 int main(int argc, char **argv) {
-    if (argc != 3) return 1;
+    if (argc < 3) return 1;
     std::string mode = argv[1];
-    if (mode != "uniform" && mode != "local" && mode != "loop" &&
+    bool hot = mode == "hot";
+    if (argc != (hot ? 5 : 3)) return 1;
+    uint64_t width = hot ? std::stoull(argv[3]) : 0;
+    if (hot && (!width || width > 65536 || (width & (width - 1)))) return 1;
+    if (!hot && mode != "uniform" && mode != "local" && mode != "loop" &&
         mode != "warm" && mode != "loop1m") return 1;
     uint64_t n = std::stoull(argv[2]);
-    std::mt19937_64 rng(42);
+    std::mt19937_64 rng(hot ? std::stoull(argv[4]) : 42);
     uint64_t block[8192];
     for (uint64_t i = 0; i < n; ++i) {
         auto r = rng();
         uint64_t key = r & 65535;
+        if (hot && (r >> 32) % 100 < 95) key &= width - 1;
         if (mode == "local" && (r >> 32) % 100 < 95) key &= 63;
         if (mode == "warm" && (r >> 32) % 100 < 95) key &= 4095;
         if (mode == "loop1m") key = i % 1048577;

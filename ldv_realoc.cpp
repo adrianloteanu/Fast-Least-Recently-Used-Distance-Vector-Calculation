@@ -368,9 +368,7 @@ template class LDVVariant<true, true, false>;
 template class LDVVariant<true, true, true, true>;
 
 #include "ldv_aligned.h"
-#if defined(__aarch64__) && defined(__ARM_NEON)
-#include <arm_neon.h>
-#endif
+#include "ldv_suffix.h"
 
 template<unsigned Width, bool Neon, bool Compact>
 LDVAligned<Width, Neon, Compact>::LDVAligned(U expected, ldv_stream::CompactionLimit threshold)
@@ -386,35 +384,7 @@ void LDVAligned<Width, Neon, Compact>::reset() {
 
 template<unsigned Width, bool Neon, bool Compact>
 uint64_t LDVAligned<Width, Neon, Compact>::suffix(U prev) const {
-    U w = prev / 64;
-#if defined(__aarch64__) && defined(__ARM_NEON)
-    if (Neon) {
-        // Keep the bit for prev itself. Drop earlier lanes, mask the
-        // partial lane, then count all selected bytes in parallel.
-        const U *p = words.data() + (prev / Width) * (Width / 64);
-        U partial = UINT64_MAX << (prev % 64);
-        uint64x2_t mask = {(w & 1) ? 0 : partial, (w & 1) ? partial : UINT64_MAX};
-        uint64x2_t lo = vld1q_u64(p);
-        if (Width == 128) {
-            uint64x2_t live = vandq_u64(lo, mask);
-            return vaddlvq_u8(vcntq_u8(vreinterpretq_u8_u64(live)));
-        }
-        uint64x2_t hi = vld1q_u64(p + 2);
-        uint64x2_t first = vdupq_n_u64((w & 2) ? 0 : UINT64_MAX);
-        lo = vandq_u64(lo, vandq_u64(mask, first));
-        hi = vandq_u64(hi, vorrq_u64(mask, first));
-        uint8x16_t sum = vaddq_u8(vcntq_u8(vreinterpretq_u8_u64(lo)),
-                                 vcntq_u8(vreinterpretq_u8_u64(hi)));
-        return vaddlvq_u8(sum); // widen: 256 live positions are possible
-    }
-#endif
-    U d = __builtin_popcountll(words[w] >> (prev % 64));
-    if (Width >= 128 && !(w & 1)) d += __builtin_popcountll(words[w + 1]);
-    if (Width == 256 && !(w & 2)) {
-        U tail = (w & ~U(3)) + 2;
-        d += __builtin_popcountll(words[tail]) + __builtin_popcountll(words[tail + 1]);
-    }
-    return d;
+    return ldv_stream::suffixRank<Width, Neon>(words.data(), prev);
 }
 
 template<unsigned Width, bool Neon, bool Compact>
@@ -495,13 +465,14 @@ uint64_t LDVAligned<Width, Neon, Compact>::do_transaction(U address) {
     return apply(i, prev);
 }
 
-template<bool Compact>
-uint64_t LDVFlatScan<Compact>::do_transaction(uint64_t address) {
+template<bool Compact, bool Fused>
+uint64_t LDVFlatScan<Compact, Fused>::do_transaction(uint64_t address) {
     uint64_t i = this->prepare(&positions);
-    return this->apply(i, positions.replace(address, i));
+    return this->template apply<Fused>(i, positions.replace(address, i));
 }
 
 template<unsigned Width, bool Neon, bool Compact>
+template<bool Fused>
 uint64_t LDVAligned<Width, Neon, Compact>::apply(U i, U prev) {
     U d = UNSIGNED_INFINITY;
     U p = N / 2 + i / Width;
@@ -509,13 +480,15 @@ uint64_t LDVAligned<Width, Neon, Compact>::apply(U i, U prev) {
         U gap = i - prev;
         if (gap <= 2) d = gap;
         else if (gap == 3) d = 1 + An_1 + An_2;
-        else d = query(prev, i);
+        else d = Fused ? suffix(prev) : query(prev, i);
 
         An_2 = (gap != 1);
         words[prev / 64] &= ~(U(1) << (prev % 64));
         // Walk both paths together. Every shared ancestor has net delta
         // zero. Neither the root nor the shared part is read or written.
         for (U q = N / 2 + prev / Width; q != p; q >>= 1, p >>= 1) {
+            // BK accumulates right siblings before changing their counts.
+            if (Fused && gap > 3 && !(q & 1)) d += logArray[q - 1];
             --logArray[q - 2];
             ++logArray[p - 2];
         }
@@ -541,3 +514,4 @@ template class LDVAligned<256, true, true>;
 
 template class LDVFlatScan<false>;
 template class LDVFlatScan<true>;
+template class LDVFlatScan<true, true>;

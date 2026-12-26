@@ -16,6 +16,8 @@ parser.add_argument("--variants", action="store_true", help="include five stream
 parser.add_argument("--focus", action="store_true", help="compare streaming LDV kernels with BK and online Fenwick")
 parser.add_argument("--aligned", action="store_true", help="test aligned scans and matched controls")
 parser.add_argument("--maps", action="store_true", help="compare four kernels with standard and flat maps")
+parser.add_argument("--wide-controls", action="store_true", help="add matched 256-position controls to --crossover")
+parser.add_argument("--crossover", action="store_true", help="balanced paired blocks at 12.5%")
 parser.add_argument("--sweep", action="store_true", help="compare off, 12.5, 25, 50 and 75 percent occupancy")
 parser.add_argument("--matched", action="store_true", help="pair streaming LDV, BK and packed Fenwick with compaction off and on")
 parser.add_argument("--events", action="store_true", help="measure individual growth and compaction events")
@@ -24,8 +26,8 @@ parser.add_argument("--runs", type=int, default=3)
 parser.add_argument("--iaf", action="store_true", help="also run ./ldv-iaf after the other measurements")
 parser.add_argument("--guard", action="store_true", help="check memory and request user-initiated QoS on macOS")
 args = parser.parse_args()
-if sum((args.focus, args.variants, args.aligned, args.maps, args.matched, args.sweep)) > 1:
-    parser.error("choose one of --focus, --variants, --aligned, --maps, --matched or --sweep")
+if sum((args.focus, args.variants, args.aligned, args.maps, args.matched, args.sweep, args.crossover)) > 1:
+    parser.error("choose one of --focus, --variants, --aligned, --maps, --matched, --sweep or --crossover")
 if args.events and (args.focus or args.variants or args.aligned or args.maps or args.iaf or args.splay):
     parser.error("--events is a separate diagnostic replay")
 if args.guard:
@@ -54,6 +56,14 @@ if args.sweep:
     methods = ["neon256-flat", "bk-stream-flat", "fenwick-stream-flat"]
     for base in ["compact256-flat", "bk-compact-flat", "fenwick-compact-flat"]:
         methods.extend(f"{base}@{p}" for p in ("12.5", "25", "50", "75"))
+if args.wide_controls and not args.crossover:
+    parser.error("--wide-controls requires --crossover")
+if args.crossover:
+    if args.events or args.splay or args.iaf or args.runs % 2:
+        parser.error("crossover requires even runs and standalone timing")
+    methods = ["compact256-flat@12.5", "bk-compact-flat@12.5", "fenwick-compact-flat@12.5"]
+    if args.wide_controls:
+        methods.extend(["bk256@12.5", "fenwick256@12.5"])
 if args.splay:
     methods.append("splay")
 out = csv.writer(sys.stdout, lineterminator="\n")
@@ -107,9 +117,20 @@ def measure(path, run, name):
 
 
 digest = {}
+orders = {}
+paths = list(args.traces)
 for run in range(1, args.runs + 1):
-    for path in args.traces:
-        rng.shuffle(methods)
+    if args.crossover:
+        rng.shuffle(paths)
+    for path in paths:
+        if args.crossover:
+            if run % 2:
+                orders[path] = rng.sample(methods, len(methods))
+            else:
+                orders[path].reverse()
+            methods = orders[path][:]
+        else:
+            rng.shuffle(methods)
         for name in methods:
             measure(path, run, name)
 if args.iaf:

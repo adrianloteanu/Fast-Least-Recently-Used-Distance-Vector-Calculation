@@ -1,7 +1,7 @@
 CXXFLAGS ?= -std=c++14 -O3 -Wall -Wextra
 CFLAGS ?= -O3
-CORE = ldv_realoc.cpp ldv_variants.h ldv_stream.h ldv_aligned.h ldv_packed.h ldv_analysis.h utils.h
-BENCH = bench/sweep.h bench/guard.h bench/bench.cpp bench/exact.h binary.h $(CORE)
+CORE = ldv_realoc.cpp ldv_suffix.h ldv_variants.h ldv_stream.h ldv_aligned.h ldv_packed.h ldv_analysis.h utils.h
+BENCH = bench/wide.h bench/sweep.h bench/guard.h bench/bench.cpp bench/exact.h binary.h $(CORE)
 SPLAY_DIR = $(LIBCACHE)/libCacheSim/dataStructure
 
 .PHONY: all clean test unit-test bench bench-splay
@@ -10,10 +10,10 @@ all: ldv
 ldv: main.cpp binary.h $(CORE)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) main.cpp ldv_realoc.cpp $(LDFLAGS) -o $@
 
-ldv-tests: tests/exact.cpp bench/exact.h $(CORE)
+ldv-tests: tests/exact.cpp bench/exact.h bench/wide.h $(CORE)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) tests/exact.cpp ldv_realoc.cpp $(LDFLAGS) -o $@
 
-ldv-unit: tests/unit.cpp $(CORE)
+ldv-unit: tests/unit.cpp bench/wide.h $(CORE)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) tests/unit.cpp ldv_realoc.cpp $(LDFLAGS) -o $@
 
 unit-test: ldv-unit
@@ -50,7 +50,7 @@ bench-splay: ldv-generate
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -DWITH_LIBCACHE -I"$(SPLAY_DIR)" bench/bench.cpp ldv_realoc.cpp ldv-splay.o $(LDFLAGS) -o ldv-bench-splay
 
 clean:
-	rm -f ldv ldv-locality ldv-compaction-work ldv-events ldv-work ldv-unit ldv-tests ldv-generate ldv-bench ldv-bench-splay ldv-splay.o ldv_test ldv-iaf ldv-serial.cc
+	rm -f ldv ldv-crossover-work ldv-champsim ldv-locality ldv-compaction-work ldv-events ldv-work ldv-unit ldv-tests ldv-generate ldv-bench ldv-bench-splay ldv-splay.o ldv_test ldv-iaf ldv-serial.cc
 
 # The serial build does not need an OpenMP runtime. Omit its unused include
 # from a temporary copy, leaving the upstream checkout untouched.
@@ -60,3 +60,13 @@ bench-iaf:
 	sed '/^#include <omp.h>/d' "$(IAF)/increment_and_freeze.cc" > ldv-serial.cc
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -Wno-unknown-pragmas -I"$(IAF)" bench/iaf.cpp ldv-serial.cc "$(IAF)/projection.cc" "$(IAF)/bounded_iaf.cc" $(LDFLAGS) -o ldv-iaf
 	rm -f ldv-serial.cc
+
+ldv-champsim: bench/champsim.cpp
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(LDFLAGS) -o $@
+
+ldv-crossover-work: bench/crossover_work.cpp bench/guard.h binary.h ldv_stream.h
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(LDFLAGS) -o $@
+
+.PHONY: crossover-test
+crossover-test: test ldv-champsim ldv-generate
+	python3 tests/crossover.py

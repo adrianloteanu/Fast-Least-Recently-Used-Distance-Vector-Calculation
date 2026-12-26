@@ -1,3 +1,4 @@
+#include "../bench/wide.h"
 #include "../ldv_variants.h"
 #include "../ldv_aligned.h"
 #include "../ldv_stream.h"
@@ -57,6 +58,8 @@ void check(const vector<U> &trace) {
     checkVariant<LDVCompact>(trace, distances, bins, "compact");
     checkVariant<LDVNeonWideFlat>(trace, distances, bins, "neon256-flat");
     checkVariant<LDVCompactWideFlat>(trace, distances, bins, "compact256-flat");
+    checkVariant<BKWideFlat>(trace, distances, bins, "bk256");
+    checkVariant<FenwickWideFlat>(trace, distances, bins, "fenwick256");
     checkVariant<BKStreamFlat>(trace, distances, bins, "bk-stream-flat");
     checkVariant<BKCompactFlat>(trace, distances, bins, "bk-compact-flat");
     checkVariant<FenwickStreamFlat>(trace, distances, bins, "fenwick-stream-flat");

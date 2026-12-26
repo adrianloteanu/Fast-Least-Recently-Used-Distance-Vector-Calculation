@@ -9,6 +9,9 @@ Adrian Loteanu wrote the original algorithm in 2013. The
 [baseline implementation](https://github.com/adrianloteanu/Fast-Least-Recently-Used-Distance-Vector-Calculation/commit/41b9397a78cf99b74ea0bd4d207d29dce5c01fa0)
 remains the default. This experimental branch adds streaming algorithms
 and [locality and threshold measurements](bench/results/LDV-sweep-study.md).
+The [crossover study](bench/results/crossover/README.md) compares LDV with
+both original and width-matched implementations on synthetic and application traces.
+The new controls are benchmark-only.
 See the [benchmark guide](bench/README.md) for reproduction steps.
 
 ## Quick start

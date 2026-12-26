@@ -1,5 +1,6 @@
 #include "../binary.h"
 #include "guard.h"
+#include "wide.h"
 #include "sweep.h"
 #include "../ldv_variants.h"
 #include "../ldv_aligned.h"
@@ -53,8 +54,8 @@ struct Results {
     void consume(LDVAligned<W,V,C> &a, U key) {
         record(a.do_transaction(key));
     }
-    template<bool C>
-    void consume(LDVFlatScan<C> &a, U key) { record(a.do_transaction(key)); }
+    template<bool C, bool F>
+    void consume(LDVFlatScan<C, F> &a, U key) { record(a.do_transaction(key)); }
     template<class Tree, bool C>
     void consume(ldv_stream::PackedStream<Tree, C> &a, U key) { record(a.do_transaction(key)); }
     void consume(LDVAnalysis &a, U key) {
@@ -67,8 +68,8 @@ struct Results {
     void finish(ldv_stream::Analyzer<Tree, Map> &a) { readBins(a); }
     template<unsigned W, bool V, bool C>
     void finish(LDVAligned<W,V,C> &a) { readBins(a); }
-    template<bool C>
-    void finish(LDVFlatScan<C> &a) { readBins(a); }
+    template<bool C, bool F>
+    void finish(LDVFlatScan<C, F> &a) { readBins(a); }
     template<class Tree, bool C>
     void finish(ldv_stream::PackedStream<Tree, C> &a) { readBins(a); }
     void finish(LDVAnalysis &a) { readBins(a); }
@@ -121,6 +122,8 @@ int main(int argc, char **argv) try {
     else if (method == "compact") run<LDVCompact>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "neon256-flat") run<LDVNeonWideFlat>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "compact256-flat") run<LDVCompactWideFlat>(argv[1], _DEFAULT_TRACE_SIZE, limit);
+    else if (method == "bk256") run<BKWideFlat>(argv[1], _DEFAULT_TRACE_SIZE, limit);
+    else if (method == "fenwick256") run<FenwickWideFlat>(argv[1], _DEFAULT_TRACE_SIZE, limit);
     else if (method == "bk-stream-flat") run<BKStreamFlat>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "bk-compact-flat") run<BKCompactFlat>(argv[1], _DEFAULT_TRACE_SIZE, limit);
     else if (method == "fenwick-stream-flat") run<FenwickStreamFlat>(method, _DEFAULT_TRACE_SIZE);

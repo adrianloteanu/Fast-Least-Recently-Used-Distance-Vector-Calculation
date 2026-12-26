@@ -18,8 +18,8 @@ class LDVAligned : private LDVAnalysis {
     U query(U prev, U now) const;
     void compact(ldv_stream::FlatPositions *flat);
     U prepare(ldv_stream::FlatPositions *flat = nullptr);
-    U apply(U i, U prev);
-    template<bool> friend class LDVFlatScan;
+    template<bool Fused = false> U apply(U i, U prev);
+    template<bool, bool> friend class LDVFlatScan;
 
 public:
     explicit LDVAligned(U expected = _DEFAULT_TRACE_SIZE, ldv_stream::CompactionLimit limit = {});
@@ -44,7 +44,7 @@ using LDVCompactWide = LDVAligned<256, true, true>;
 
 // Reuse the exact same 256-position kernel and growth policy. The inherited
 // standard map stays empty. Repacking also uses the flat position map.
-template<bool Compact>
+template<bool Compact, bool Fused = false>
 class LDVFlatScan : private LDVAligned<256, true, Compact> {
     using Base = LDVAligned<256, true, Compact>;
     ldv_stream::FlatPositions positions;
@@ -64,3 +64,5 @@ public:
 
 using LDVNeonWideFlat = LDVFlatScan<false>;
 using LDVCompactWideFlat = LDVFlatScan<true>;
+// A matched Bennett–Kruskal traversal with LDV's exact 256-bit leaves.
+using BKWideFlat = LDVFlatScan<true, true>;

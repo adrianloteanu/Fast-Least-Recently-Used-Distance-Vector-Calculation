@@ -369,3 +369,75 @@ compacting CLI modes accept the same option. When omitted, the previous
 [Study](results/LDV-sweep-study.md) · [Summary](results/LDV-sweep-summary.csv) ·
 [Locality](results/LDV-sweep-locality.csv) · [Trials](results/LDV-sweep-runs.csv) ·
 [Events](results/LDV-sweep-events.csv)
+
+## Locality crossover and width-matched controls
+
+See the [publication assessment and measurements](results/crossover/README.md).
+The 256-position BK and Fenwick implementations are benchmark-only. The CLI
+interface and defaults are unchanged. Reuse distances use keys, so a line,
+an object and a virtual address describe different experiments.
+
+### Inputs
+
+Use a dedicated scratch directory with at least 18 GB of free disk space.
+Prepare `twitter.bin` and `bert.bin` as above. The runner builds 21 hot sets
+of 100 million references. For example, `./ldv-generate hot 100000000 512 123`
+uses a 512-key hot set with seed 123. The generator takes a power-of-two
+width from 1 to 65,536. For each draw from MT19937-64, use the low bits of
+the random number to choose a hot key when the high half modulo 100 is
+below 95. Otherwise use the low 16 bits. The cold pool overlaps the hot set.
+Seeds 42, 123 and 987 are shared across widths. The 64- and 4096-key
+versions with seed 42 match the previous local and warm files byte for byte.
+
+The script downloads and decodes prefixes from four [SPEC CPU 2017 ChampSim
+Traces](https://doi.org/10.5281/zenodo.10960004), Dimitrios Chasapis,
+2024, CC BY 4.0. The selected labels are in [champsim.py](champsim.py).
+The standard little-endian [input_instr layout](https://github.com/ChampSim/ChampSim/blob/master/inc/trace_instruction.h)
+has 64 bytes per instruction. [champsim.cpp](champsim.cpp) extracts nonzero
+source addresses in slot order, then nonzero destinations. It emits the
+starting 64-byte line of each operand, preserving repeats. The record format
+does not give the complete within-instruction execution order or operand
+sizes. No instruction fetches, split accesses, or timing simulation are
+added. We take the first 10,000,000 emitted keys each. This transformation
+and the 64-byte line size are experimental choices. The extractor stops the
+transfer after the prefix. Verify the converted data using [the SHA-256
+list](results/crossover/inputs.sha256).
+
+### Run serially
+
+The two initial generator fixtures and logical coverage check are in
+`make crossover-test`. The test suite also exercises repeated compaction,
+growth, reset and per-access agreement with a simple LRU oracle.
+For the original three-way build, supply a benchmark executable built
+from the previous commit. Without BASE_EXE the script reruns the original
+three methods from the new binary. The paths below are examples. The
+input directory must be dedicated to this replay. The script regenerates
+its synthetic files and requires a new results directory.
+
+```sh
+mkdir -p "$DATA/initial"
+git archive 547fb06 | tar -xf - -C "$DATA/initial"
+make -C "$DATA/initial" bench
+export BASE_EXE="$DATA/initial/ldv-bench"
+caffeinate -i bash bench/crossover.sh "$DATA" "$DATA/replay"
+```
+
+Run without `caffeinate -i` outside macOS. The extractor requires curl and
+Python 3 with lzma. The sensitivity check needs compiler and linker support
+for `-flto`. The guard checks macOS memory headroom and sets user-initiated
+QoS. macOS selects the core. Keep other timing jobs and builds idle.
+The benchmark process has a sampled 2 GiB stop threshold. Input size and key
+count remain the main safeguards.
+
+Replay one diagnostic or timing stage independently with `ldv-locality`,
+`ldv-crossover-work` or `bench/run.py --guard --crossover --wide-controls --runs 6`
+followed by file paths. The runner shuffles trace and method order with
+seed 42. Each even round reverses the previous method order for that
+input. The compiler comparison is a separate stage. Results should be
+compared within each build. Check the retained CSVs without input files
+or running new timings with the following commands.
+
+```sh
+python3 bench/crossover_report.py bench/results/crossover > summary-check.csv
+cmp summary-check.csv bench/results/crossover/summary.csv
+```

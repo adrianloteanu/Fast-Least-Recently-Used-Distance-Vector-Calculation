@@ -1,3 +1,4 @@
+#include "../bench/wide.h"
 #include "../ldv_variants.h"
 #include "../ldv_aligned.h"
 #include "../ldv_packed.h"
@@ -166,10 +167,14 @@ int main() try {
     flat.reset();
     require(flat.do_transaction(0) == cold, "flat reset after rehash");
     thresholds<LDVCompactWideFlat>();
+    thresholds<BKWideFlat>();
+    thresholds<FenwickWideFlat>();
     thresholds<LDVCompactWide>();
     thresholds<BKCompactFlat>();
     thresholds<FenwickCompactFlat>();
     checkCompaction<LDVCompactWideFlat>();
+    checkCompaction<BKWideFlat>();
+    checkCompaction<FenwickWideFlat>();
     checkCompaction<BKCompactFlat>();
     checkCompaction<FenwickCompactFlat>();
     checkCompaction<LDVCompact>();
@@ -185,6 +190,8 @@ int main() try {
     run<LDVCompact>("compact");
     run<LDVNeonWideFlat>("neon256-flat");
     run<LDVCompactWideFlat>("compact256-flat");
+    run<BKWideFlat>("bk256");
+    run<FenwickWideFlat>("fenwick256");
     run<BKStreamFlat>("bk-stream-flat");
     run<BKCompactFlat>("bk-compact-flat");
     run<FenwickStreamFlat>("fenwick-stream-flat");
