@@ -125,6 +125,19 @@ void run(const std::string &name) {
 }
 
 int main() try {
+    // Select keys whose initial bucket is zero even after the table
+    // reaches 1024 slots. Rehashing must preserve the entire probe chain.
+    LDVNeonWideFlat flat;
+    std::vector<Key> collision;
+    for (Key key = 0; collision.size() < 512; ++key) {
+        if (((key ^ (key >> 32)) * 0x9e3779b97f4a7c15ULL) >> 54) continue;
+        collision.push_back(key);
+        require(flat.do_transaction(key) == cold, "collision on insert");
+    }
+    for (Key i = 0; i < 8192; ++i)
+        require(flat.do_transaction(collision[i % 512]) == 512, "collision after growth");
+    flat.reset();
+    require(flat.do_transaction(0) == cold, "flat reset after rehash");
     checkCompaction<LDVCompact>();
     checkCompaction<LDVCompactWide>();
     run<LDVAnalysis>("baseline");
@@ -136,6 +149,7 @@ int main() try {
     run<LDVScan>("scan");
     run<LDVCompactWide>("compact256");
     run<LDVCompact>("compact");
+    run<LDVNeonWideFlat>("neon256-flat");
     run<LDVNeonWide>("neon256");
     run<LDVNeon>("neon");
     run<LDVWide>("wide");

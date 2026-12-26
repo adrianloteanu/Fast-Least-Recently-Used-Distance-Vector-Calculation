@@ -8,7 +8,7 @@ including a pipe from an emulator.
 Adrian Loteanu wrote the original algorithm in 2013. The
 [baseline implementation](https://github.com/adrianloteanu/Fast-Least-Recently-Used-Distance-Vector-Calculation/commit/41b9397a78cf99b74ea0bd4d207d29dce5c01fa0)
 remains the default. This experimental branch adds streaming algorithms
-and [comparative measurements](bench/results/LDV-aligned-study.md).
+and [time and peak memory comparisons](bench/results/LDV-map-study.md).
 See the [benchmark guide](bench/README.md) for reproduction steps.
 
 ## Quick start
@@ -95,7 +95,7 @@ The counts sum to the number of references.
 
 ## Choosing an implementation
 
-All 19 modes support streaming, capacity hints and live distance output.
+All 20 modes support streaming, capacity hints and live distance output.
 They maintain a map of last occurrences and a hierarchy of counts over
 reference positions.
 
@@ -111,6 +111,7 @@ reference positions.
 | `parent` | Scan with paired parent-index updates and 128-position leaves. |
 | `narrow`, `wide` | Use 64 or 256 positions per leaf with the same updates. |
 | `neon`, `neon256` | Count the suffix of a 128- or 256-position leaf with AArch64 NEON. |
+| `neon256-flat` | Use the 256-position NEON scan with a linear-probing last-position map. |
 | `compact`, `compact256` | Reclaim stale positions in `parent` or `neon256` on sparse streams. |
 | `fused` | Count and update in one bottom-up walk on a growing tree. |
 | `suffix` | Store just right-child counts in a mirrored binary indexed tree. |
@@ -122,11 +123,16 @@ To try the wider aligned scan with live input, run
 
 ```sh
 ./ldv --stream -f binary --algorithm neon256 < trace.bin
+./ldv --stream -f binary --algorithm neon256-flat < trace.bin
 ./ldv --stream -f binary --algorithm compact256 trace.bin
 ```
 
 The NEON modes fall back to ordinary C++ population counts on other
-architectures. Use `compact256` for long streams with a limited set of
+architectures. Try `neon256-flat` for throughput. It keeps one entry per
+distinct key in a table that grows at two-thirds occupancy. Rehashing
+temporarily needs the old and new tables. In the [map comparison](bench/results/LDV-map-study.md)
+it used more peak memory than `neon256` on the two public inputs.
+Use `compact256` for long streams with a limited set of
 keys if occasional pauses are acceptable. Use `neon256` to avoid those
 repacking pauses. Both can pause for allocation and growth. See the
 [aligned scan results](bench/results/LDV-aligned-study.md), the
@@ -166,7 +172,7 @@ to the benchmark processes.
 ## Tests and benchmarks
 
 ```sh
-make unit-test   # C++ only, all 19 implementations
+make unit-test   # C++ only, all 20 implementations
 make test        # Also run exhaustive, randomized and CLI tests. Requires Python 3.
 make bench       # Build the local comparison driver and trace generator
 make clean       # Remove generated executables and object files
@@ -185,7 +191,7 @@ Compile the caller together with `ldv_realoc.cpp`. Include
 and `LDVScan`, or `ldv_stream.h` for `LDVFused`, `LDVSuffix`, `LDVDeferred`,
 `LDVAdjacent` and `LDVFlat`. The header `ldv_aligned.h` exposes
 `LDVParent`, `LDVNarrow`, `LDVWide`, `LDVNeon`, `LDVNeonWide`,
-`LDVCompact` and `LDVCompactWide`.
+`LDVNeonWideFlat`, `LDVCompact` and `LDVCompactWide`.
 
 ```cpp
 #include "ldv_variants.h"

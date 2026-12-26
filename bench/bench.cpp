@@ -52,6 +52,7 @@ struct Results {
     void consume(LDVAligned<W,V,C> &a, U key) {
         record(a.do_transaction(key));
     }
+    void consume(LDVNeonWideFlat &a, U key) { record(a.do_transaction(key)); }
     void consume(LDVAnalysis &a, U key) {
         record(a.do_transaction(key)); // LDV already accumulates its bins
     }
@@ -62,6 +63,7 @@ struct Results {
     void finish(ldv_stream::Analyzer<Tree, Map> &a) { readBins(a); }
     template<unsigned W, bool V, bool C>
     void finish(LDVAligned<W,V,C> &a) { readBins(a); }
+    void finish(LDVNeonWideFlat &a) { readBins(a); }
     void finish(LDVAnalysis &a) { readBins(a); }
     template<class Analyzer>
     void readBins(Analyzer &a) {
@@ -109,6 +111,7 @@ int main(int argc, char **argv) try {
     else if (method == "scan") run<LDVScan>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "compact256") run<LDVCompactWide>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "compact") run<LDVCompact>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "neon256-flat") run<LDVNeonWideFlat>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "neon256") run<LDVNeonWide>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "neon") run<LDVNeon>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "wide") run<LDVWide>(method, _DEFAULT_TRACE_SIZE);

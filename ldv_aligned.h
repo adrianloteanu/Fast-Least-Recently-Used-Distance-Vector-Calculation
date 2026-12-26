@@ -1,5 +1,6 @@
 #pragma once
 #include "ldv_analysis.h"
+#include "ldv_stream.h"
 
 // N counts half-blocks. Heap nodes 2..N-1 are stored at offsets 0..N-3.
 // The root is implicit. One leaf summarizes Width timestamp bits.
@@ -15,6 +16,9 @@ class LDVAligned : private LDVAnalysis {
     U suffix(U prev) const;
     U query(U prev, U now) const;
     void compact();
+    U prepare();
+    U apply(U i, U prev);
+    friend class LDVNeonWideFlat;
 
 public:
     explicit LDVAligned(U expected = _DEFAULT_TRACE_SIZE);
@@ -36,3 +40,19 @@ using LDVNeon = LDVAligned<128, true>;
 using LDVNeonWide = LDVAligned<256, true>;
 using LDVCompact = LDVAligned<128, false, true>;
 using LDVCompactWide = LDVAligned<256, true, true>;
+
+// Reuse the exact same 256-position kernel and growth policy. The inherited
+// standard map remains empty. Only the position lookup and reset differ.
+class LDVNeonWideFlat : private LDVNeonWide {
+    ldv_stream::FlatPositions positions;
+public:
+    using LDVNeonWide::LDVNeonWide;
+    using LDVNeonWide::getDistanceVector;
+    using LDVNeonWide::getProcessedRefs;
+    using LDVNeonWide::getCurrentInternalSize;
+    uint64_t do_transaction(uint64_t address);
+    void reset() {
+        LDVNeonWide::reset();
+        positions.clear();
+    }
+};

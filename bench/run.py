@@ -15,15 +15,16 @@ parser.add_argument("--exe", default="./ldv-bench")
 parser.add_argument("--variants", action="store_true", help="include five streaming LDV variants")
 parser.add_argument("--focus", action="store_true", help="compare streaming LDV kernels with BK and online Fenwick")
 parser.add_argument("--aligned", action="store_true", help="test aligned scans and matched controls")
+parser.add_argument("--maps", action="store_true", help="compare four kernels with standard and flat maps")
 parser.add_argument("--events", action="store_true", help="measure individual growth and compaction events")
 parser.add_argument("--splay", action="store_true")
 parser.add_argument("--runs", type=int, default=3)
 parser.add_argument("--iaf", action="store_true", help="also run ./ldv-iaf after the other measurements")
 parser.add_argument("--guard", action="store_true", help="check memory and request user-initiated QoS on macOS")
 args = parser.parse_args()
-if sum((args.focus, args.variants, args.aligned)) > 1:
-    parser.error("choose one of --focus, --variants or --aligned")
-if args.events and (args.focus or args.variants or args.aligned or args.iaf or args.splay):
+if sum((args.focus, args.variants, args.aligned, args.maps)) > 1:
+    parser.error("choose one of --focus, --variants, --aligned or --maps")
+if args.events and (args.focus or args.variants or args.aligned or args.maps or args.iaf or args.splay):
     parser.error("--events is a separate diagnostic replay")
 if args.guard:
     os.environ["LDV_BENCH_GUARD"] = "1"
@@ -41,6 +42,9 @@ if args.focus:
 if args.aligned:
     methods = ["scan", "parent", "narrow", "wide", "neon", "neon256", "compact", "compact256",
                "bk", "online", "fenwick", "flat", "bk-flat", "online-flat"]
+if args.maps:
+    methods = ["neon256", "neon256-flat", "adjacent", "flat", "bk", "bk-flat",
+               "online", "online-flat", "compact256", "fenwick"]
 if args.splay:
     methods.append("splay")
 out = csv.writer(sys.stdout, lineterminator="\n")

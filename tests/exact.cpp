@@ -55,6 +55,7 @@ void check(const vector<U> &trace) {
     checkVariant<LDVScan>(trace, distances, bins, "scan");
     checkVariant<LDVCompactWide>(trace, distances, bins, "compact256");
     checkVariant<LDVCompact>(trace, distances, bins, "compact");
+    checkVariant<LDVNeonWideFlat>(trace, distances, bins, "neon256-flat");
     checkVariant<LDVNeonWide>(trace, distances, bins, "neon256");
     checkVariant<LDVNeon>(trace, distances, bins, "neon");
     checkVariant<LDVWide>(trace, distances, bins, "wide");

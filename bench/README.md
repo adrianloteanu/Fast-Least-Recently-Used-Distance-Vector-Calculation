@@ -228,3 +228,28 @@ for name in local uniform twitter bert; do
     LDV_BENCH_GUARD=1 MallocLargeCache=0 ./ldv-work --updates < "$DATA/$name.bin"
 done
 ```
+
+## Comparing last-position maps
+
+Use the input preparation and optional upstream builds above. The
+`--maps` run compares the standard and flat maps for the aligned NEON
+256 scan, adjacent-block hybrid, Bennett–Kruskal and packed online
+Fenwick. It includes compact 256 and pre-sized Fenwick as additional
+memory and time controls. The optional flags add the splay adapter and
+serial Increment-and-Freeze. Only the Bennett–Kruskal pair and pre-sized
+Fenwick read the trace length.
+
+```sh
+python3 bench/run.py --guard --maps --exe ./ldv-bench-splay --splay --iaf --runs 5 \
+  "$DATA/local.bin" "$DATA/uniform.bin" "$DATA/twitter.bin" "$DATA/bert.bin" > "$DATA/maps.csv"
+python3 bench/map_report.py "$DATA/maps.csv"
+```
+
+On macOS, prefix the runner command with `caffeinate -i` to inhibit idle
+sleep during measurement. Omit `--exe ./ldv-bench-splay --splay --iaf` if
+using only the local implementations. The report checks for missing
+runs, mismatched bins and inconsistent ordered checksums before printing
+the Markdown tables.
+
+See the [time and memory comparison](results/LDV-map-study.md)
+and [raw timings](results/LDV-map-runs.csv).

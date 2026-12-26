@@ -468,7 +468,7 @@ void LDVAligned<Width, Neon, Compact>::compact() {
 }
 
 template<unsigned Width, bool Neon, bool Compact>
-uint64_t LDVAligned<Width, Neon, Compact>::do_transaction(U address) {
+uint64_t LDVAligned<Width, Neon, Compact>::prepare() {
     U i = Compact ? cursor : addressesSoFar;
     if (i == N * half) {
         if (Compact && reference_map.size() <= i / 4) {
@@ -481,11 +481,28 @@ uint64_t LDVAligned<Width, Neon, Compact>::do_transaction(U address) {
         }
     }
 
+    return i;
+}
+
+template<unsigned Width, bool Neon, bool Compact>
+uint64_t LDVAligned<Width, Neon, Compact>::do_transaction(U address) {
+    U i = prepare();
     auto entry = reference_map.emplace(address, i);
+    U prev = entry.second ? UNSIGNED_INFINITY : entry.first->second;
+    if (!entry.second) entry.first->second = i;
+    return apply(i, prev);
+}
+
+uint64_t LDVNeonWideFlat::do_transaction(uint64_t address) {
+    uint64_t i = prepare();
+    return apply(i, positions.replace(address, i));
+}
+
+template<unsigned Width, bool Neon, bool Compact>
+uint64_t LDVAligned<Width, Neon, Compact>::apply(U i, U prev) {
     U d = UNSIGNED_INFINITY;
     U p = N / 2 + i / Width;
-    if (!entry.second) {
-        U prev = entry.first->second;
+    if (prev != UNSIGNED_INFINITY) {
         U gap = i - prev;
         if (gap <= 2) d = gap;
         else if (gap == 3) d = 1 + An_1 + An_2;
@@ -499,7 +516,6 @@ uint64_t LDVAligned<Width, Neon, Compact>::do_transaction(U address) {
             --logArray[q - 2];
             ++logArray[p - 2];
         }
-        entry.first->second = i;
     } else {
         An_2 = 1;
         for (; p > 1; p >>= 1) ++logArray[p - 2];

@@ -21,7 +21,7 @@ Read unsigned 64-bit keys from TRACE or stdin. Emit 32 space-separated counts.
       --algorithm NAME       baseline (default), packed, pruned, unrolled,
                              packed-pruned, combined, scan, fused, suffix,
                              deferred, adjacent, flat, parent, narrow, wide,
-                             neon, neon256, compact or compact256
+                             neon, neon256, neon256-flat, compact or compact256
       --stream               Grow on demand, even for a regular binary file
       --reserve N            Initial capacity hint in references
       --flush                Flush each debug distance for live consumers
@@ -205,6 +205,7 @@ int main(int argc, char **argv) try {
     if (o.algorithm == "scan") return analyze<LDVScan>(o, in, hint);
     if (o.algorithm == "compact256") return analyze<LDVCompactWide>(o, in, hint);
     if (o.algorithm == "compact") return analyze<LDVCompact>(o, in, hint);
+    if (o.algorithm == "neon256-flat") return analyze<LDVNeonWideFlat>(o, in, hint);
     if (o.algorithm == "neon256") return analyze<LDVNeonWide>(o, in, hint);
     if (o.algorithm == "neon") return analyze<LDVNeon>(o, in, hint);
     if (o.algorithm == "wide") return analyze<LDVWide>(o, in, hint);
