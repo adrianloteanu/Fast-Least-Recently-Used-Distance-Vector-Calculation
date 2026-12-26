@@ -3,16 +3,17 @@
 #include "../ldv_aligned.h"
 #include "../ldv_packed.h"
 #include "guard.h"
+#include "sweep.h"
 #include <chrono>
 #include <iomanip>
 #include <iostream>
 #include <string>
 
-template<class Analyzer>
-void replay() {
+template<class Analyzer, class... Args>
+void replay(Args... args) {
     using Clock = std::chrono::steady_clock;
     BenchmarkGuard guard;
-    Analyzer a;
+    Analyzer a{args...};
     uint64_t digest = 0;
     readBinary(STDIN_FILENO, [&](uint64_t key) {
         uint64_t d;
@@ -36,15 +37,16 @@ void replay() {
 
 int main(int argc, char **argv) try {
     std::string name = argc == 2 ? argv[1] : "";
+    auto limit = parseLimit(name);
     if (name == "parent") replay<LDVParent>();
     else if (name == "neon256") replay<LDVNeonWide>();
     else if (name == "compact") replay<LDVCompact>();
     else if (name == "neon256-flat") replay<LDVNeonWideFlat>();
-    else if (name == "compact256-flat") replay<LDVCompactWideFlat>();
+    else if (name == "compact256-flat") replay<LDVCompactWideFlat>(_DEFAULT_TRACE_SIZE, limit);
     else if (name == "bk-stream-flat") replay<BKStreamFlat>();
-    else if (name == "bk-compact-flat") replay<BKCompactFlat>();
+    else if (name == "bk-compact-flat") replay<BKCompactFlat>(_DEFAULT_TRACE_SIZE, limit);
     else if (name == "fenwick-stream-flat") replay<FenwickStreamFlat>();
-    else if (name == "fenwick-compact-flat") replay<FenwickCompactFlat>();
+    else if (name == "fenwick-compact-flat") replay<FenwickCompactFlat>(_DEFAULT_TRACE_SIZE, limit);
     else if (name == "compact256") replay<LDVCompactWide>();
     else throw std::invalid_argument("usage: ldv-events METHOD (see bench/README.md)");
     return std::cout.flush() ? 0 : 1;

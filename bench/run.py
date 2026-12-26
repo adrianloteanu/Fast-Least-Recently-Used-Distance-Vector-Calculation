@@ -16,6 +16,7 @@ parser.add_argument("--variants", action="store_true", help="include five stream
 parser.add_argument("--focus", action="store_true", help="compare streaming LDV kernels with BK and online Fenwick")
 parser.add_argument("--aligned", action="store_true", help="test aligned scans and matched controls")
 parser.add_argument("--maps", action="store_true", help="compare four kernels with standard and flat maps")
+parser.add_argument("--sweep", action="store_true", help="compare off, 12.5, 25, 50 and 75 percent occupancy")
 parser.add_argument("--matched", action="store_true", help="pair streaming LDV, BK and packed Fenwick with compaction off and on")
 parser.add_argument("--events", action="store_true", help="measure individual growth and compaction events")
 parser.add_argument("--splay", action="store_true")
@@ -23,8 +24,8 @@ parser.add_argument("--runs", type=int, default=3)
 parser.add_argument("--iaf", action="store_true", help="also run ./ldv-iaf after the other measurements")
 parser.add_argument("--guard", action="store_true", help="check memory and request user-initiated QoS on macOS")
 args = parser.parse_args()
-if sum((args.focus, args.variants, args.aligned, args.maps, args.matched)) > 1:
-    parser.error("choose one of --focus, --variants, --aligned, --maps or --matched")
+if sum((args.focus, args.variants, args.aligned, args.maps, args.matched, args.sweep)) > 1:
+    parser.error("choose one of --focus, --variants, --aligned, --maps, --matched or --sweep")
 if args.events and (args.focus or args.variants or args.aligned or args.maps or args.iaf or args.splay):
     parser.error("--events is a separate diagnostic replay")
 if args.guard:
@@ -49,11 +50,15 @@ if args.maps:
 if args.matched:
     methods = ["neon256-flat", "compact256-flat", "bk-stream-flat", "bk-compact-flat",
                "fenwick-stream-flat", "fenwick-compact-flat"]
+if args.sweep:
+    methods = ["neon256-flat", "bk-stream-flat", "fenwick-stream-flat"]
+    for base in ["compact256-flat", "bk-compact-flat", "fenwick-compact-flat"]:
+        methods.extend(f"{base}@{p}" for p in ("12.5", "25", "50", "75"))
 if args.splay:
     methods.append("splay")
 out = csv.writer(sys.stdout, lineterminator="\n")
 if args.events:
-    if not args.matched:
+    if not (args.matched or args.sweep):
         methods = ["parent", "neon256", "compact", "compact256"]
     out.writerow(["trace", "run", "method", "ref", "kind", "capacity", "us", "digest"])
 else:

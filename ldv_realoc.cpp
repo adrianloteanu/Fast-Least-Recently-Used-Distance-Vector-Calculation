@@ -373,9 +373,9 @@ template class LDVVariant<true, true, true, true>;
 #endif
 
 template<unsigned Width, bool Neon, bool Compact>
-LDVAligned<Width, Neon, Compact>::LDVAligned(U expected)
+LDVAligned<Width, Neon, Compact>::LDVAligned(U expected, ldv_stream::CompactionLimit threshold)
     : LDVAnalysis(expected / half + (expected % half != 0)),
-      words((N / 2) * (Width / 64)) {}
+      words((N / 2) * (Width / 64)), limit(threshold) {}
 
 template<unsigned Width, bool Neon, bool Compact>
 void LDVAligned<Width, Neon, Compact>::reset() {
@@ -454,7 +454,7 @@ void LDVAligned<Width, Neon, Compact>::compact(ldv_stream::FlatPositions *flat) 
         fill_n(words.begin(), live / 64, UINT64_MAX);
         words[live / 64] = (U(1) << (live % 64)) - 1;
     }
-    // At most a quarter is live. Every level has a boundary slot.
+    // Occupancy stays below 100%, leaving a boundary slot at every level.
     fill(logArray.begin(), logArray.end(), 0);
     U span = Width;
     for (U width = N / 2; width >= 2; width /= 2, span *= 2) {
@@ -473,7 +473,7 @@ template<unsigned Width, bool Neon, bool Compact>
 uint64_t LDVAligned<Width, Neon, Compact>::prepare(ldv_stream::FlatPositions *flat) {
     U i = Compact ? cursor : addressesSoFar;
     if (i == N * half) {
-        if (Compact && (flat ? flat->size() : reference_map.size()) <= i / 4) {
+        if (Compact && limit.accepts(flat ? flat->size() : reference_map.size(), i)) {
             compact(flat);
             i = cursor;
         } else {

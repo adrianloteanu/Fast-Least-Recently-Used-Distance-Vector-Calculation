@@ -6,7 +6,8 @@
 int main(int argc, char **argv) {
     if (argc != 3) return 1;
     std::string mode = argv[1];
-    if (mode != "uniform" && mode != "local" && mode != "loop") return 1;
+    if (mode != "uniform" && mode != "local" && mode != "loop" &&
+        mode != "warm" && mode != "loop1m") return 1;
     uint64_t n = std::stoull(argv[2]);
     std::mt19937_64 rng(42);
     uint64_t block[8192];
@@ -14,6 +15,8 @@ int main(int argc, char **argv) {
         auto r = rng();
         uint64_t key = r & 65535;
         if (mode == "local" && (r >> 32) % 100 < 95) key &= 63;
+        if (mode == "warm" && (r >> 32) % 100 < 95) key &= 4095;
+        if (mode == "loop1m") key = i % 1048577;
         if (mode == "loop") key = i & 65535;
 #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
         key = __builtin_bswap64(key);

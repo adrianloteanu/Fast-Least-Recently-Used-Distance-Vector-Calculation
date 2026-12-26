@@ -12,6 +12,7 @@ class LDVAligned : private LDVAnalysis {
     vector<U> words;
     U cursor = 0;
     U rebuilds = 0;
+    ldv_stream::CompactionLimit limit;
 
     U suffix(U prev) const;
     U query(U prev, U now) const;
@@ -21,7 +22,7 @@ class LDVAligned : private LDVAnalysis {
     template<bool> friend class LDVFlatScan;
 
 public:
-    explicit LDVAligned(U expected = _DEFAULT_TRACE_SIZE);
+    explicit LDVAligned(U expected = _DEFAULT_TRACE_SIZE, ldv_stream::CompactionLimit limit = {});
     U do_transaction(U address);
     void reset();
     using LDVAnalysis::getDistanceVector;

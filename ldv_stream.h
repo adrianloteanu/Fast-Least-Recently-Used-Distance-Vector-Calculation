@@ -4,12 +4,29 @@
 #include <array>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace ldv_stream {
 using U = uint64_t;
 constexpr U cold = UINT64_MAX;
+
+// Capacities are powers of two >= 256. Compare in eighths so the
+// boundary is exact and multiplication cannot overflow.
+class CompactionLimit {
+    unsigned eighths = 2;
+public:
+    CompactionLimit() = default;
+    explicit CompactionLimit(const std::string &percent) {
+        if (percent == "12.5") eighths = 1;
+        else if (percent == "25") eighths = 2;
+        else if (percent == "50") eighths = 4;
+        else if (percent == "75") eighths = 6;
+        else throw std::invalid_argument("expected compaction threshold 12.5, 25, 50 or 75");
+    }
+    bool accepts(U live, U capacity) const { return live <= capacity / 8 * eighths; }
+};
 
 // Bits mark the most recent reference to each live key. The current bit
 // is set after the query. Higher positions in the current block are zero.
@@ -207,7 +224,7 @@ public:
     // live positions. The bitmap must stay unchanged until all ranks are set.
     void repack(std::vector<U> &bits, std::vector<U> &scratch) {
         if (bits.empty() || bits.size() % 2 || scratch.size() < bits.size() / 2 ||
-            used > bits.size() * 16)
+            used >= bits.size() * 64)
             throw std::logic_error("invalid compacting bitmap");
         U live = 0;
         for (U w = 0; w < bits.size(); w += 2) {

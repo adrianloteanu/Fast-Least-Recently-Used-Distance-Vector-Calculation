@@ -1,5 +1,6 @@
 #include "../binary.h"
 #include "guard.h"
+#include "sweep.h"
 #include "../ldv_variants.h"
 #include "../ldv_aligned.h"
 #include "../ldv_stream.h"
@@ -78,12 +79,12 @@ struct Results {
     }
 };
 
-template<class Analyzer>
-void run(const string &name, U hint) {
+template<class Analyzer, class... Args>
+void run(const string &name, U hint, Args... args) {
     Results results;
     BenchmarkGuard guard;
     auto start = Clock::now();
-    Analyzer a(hint);
+    Analyzer a(hint, args...);
     readBinary(STDIN_FILENO, [&](U key) { results.consume(a, key); }, guard);
     results.finish(a);
     double seconds = chrono::duration<double>(Clock::now() - start).count();
@@ -98,6 +99,7 @@ void run(const string &name, U hint) {
 int main(int argc, char **argv) try {
     if (argc != 2) throw runtime_error("usage: ldv-bench METHOD < trace.bin");
     string method = argv[1];
+    auto limit = parseLimit(method);
     U n = 0;
     if (method == "ldv" || method == "bk" || method == "fenwick" ||
         method == "bk-flat" || method == "combined-sized") {
@@ -118,11 +120,11 @@ int main(int argc, char **argv) try {
     else if (method == "compact256") run<LDVCompactWide>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "compact") run<LDVCompact>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "neon256-flat") run<LDVNeonWideFlat>(method, _DEFAULT_TRACE_SIZE);
-    else if (method == "compact256-flat") run<LDVCompactWideFlat>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "compact256-flat") run<LDVCompactWideFlat>(argv[1], _DEFAULT_TRACE_SIZE, limit);
     else if (method == "bk-stream-flat") run<BKStreamFlat>(method, _DEFAULT_TRACE_SIZE);
-    else if (method == "bk-compact-flat") run<BKCompactFlat>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "bk-compact-flat") run<BKCompactFlat>(argv[1], _DEFAULT_TRACE_SIZE, limit);
     else if (method == "fenwick-stream-flat") run<FenwickStreamFlat>(method, _DEFAULT_TRACE_SIZE);
-    else if (method == "fenwick-compact-flat") run<FenwickCompactFlat>(method, _DEFAULT_TRACE_SIZE);
+    else if (method == "fenwick-compact-flat") run<FenwickCompactFlat>(argv[1], _DEFAULT_TRACE_SIZE, limit);
     else if (method == "neon256") run<LDVNeonWide>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "neon") run<LDVNeon>(method, _DEFAULT_TRACE_SIZE);
     else if (method == "wide") run<LDVWide>(method, _DEFAULT_TRACE_SIZE);

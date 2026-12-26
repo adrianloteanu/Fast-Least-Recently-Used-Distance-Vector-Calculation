@@ -25,6 +25,8 @@ Read unsigned 64-bit keys from TRACE or stdin. Emit 32 space-separated counts.
                              neon, neon256, neon256-flat, compact, compact256,
                              compact256-flat, bk-stream-flat, bk-compact-flat,
                              fenwick-stream-flat or fenwick-compact-flat
+      --compact-at PERCENT   With compacting modes, repack at or below
+                             12.5, 25 (default), 50 or 75 percent live
       --stream               Grow on demand, even for a regular binary file
       --reserve N            Initial capacity hint in references
       --flush                Flush each debug distance for live consumers
@@ -39,6 +41,8 @@ struct Options {
     string input = "-", output = "-", distances, algorithm = "baseline";
     bool binary = false, stream = false, oneBased = false, flush = false;
     uint64_t reserve = 0;
+    ldv_stream::CompactionLimit limit;
+    bool customLimit = false;
 };
 
 uint64_t positive(const string &s) {
@@ -69,6 +73,10 @@ Options parse(int argc, char **argv) {
         } else if (!positional && (arg == "-o" || arg == "--output")) o.output = value();
         else if (!positional && (arg == "-d" || arg == "--distances")) o.distances = value();
         else if (!positional && arg == "--algorithm") o.algorithm = value();
+        else if (!positional && arg == "--compact-at") {
+            o.limit = ldv_stream::CompactionLimit(value());
+            o.customLimit = true;
+        }
         else if (!positional && arg == "--one-based") o.oneBased = true;
         else if (!positional && arg == "--flush") o.flush = true;
         else if (!positional && arg == "--stream") o.stream = true;
@@ -81,6 +89,8 @@ Options parse(int argc, char **argv) {
             o.input = arg;
         }
     }
+    if (o.customLimit && o.algorithm.find("compact") == string::npos)
+        throw invalid_argument("--compact-at requires a compacting algorithm");
     if (o.stream && o.reserve) throw invalid_argument("choose --stream or --reserve");
     if ((o.oneBased || o.flush) && o.distances.empty())
         throw invalid_argument("--one-based and --flush require --distances");
@@ -158,9 +168,9 @@ void readText(FILE *in, Consume consume) {
     if (ferror(in)) throw runtime_error("text read failed");
 }
 
-template<class Analyzer>
-int analyze(const Options &o, File &in, uint64_t hint) {
-    Analyzer ldv(hint);
+template<class Analyzer, class... Args>
+int analyze(const Options &o, File &in, uint64_t hint, Args... args) {
+    Analyzer ldv(hint, args...);
     File out(o.output);
     unique_ptr<File> debug;
     if (!o.distances.empty()) debug.reset(new File(o.distances));
@@ -206,14 +216,14 @@ int main(int argc, char **argv) try {
     if (o.algorithm == "packed-pruned") return analyze<LDVPackedPruned>(o, in, hint);
     if (o.algorithm == "combined") return analyze<LDVCombined>(o, in, hint);
     if (o.algorithm == "scan") return analyze<LDVScan>(o, in, hint);
-    if (o.algorithm == "compact256") return analyze<LDVCompactWide>(o, in, hint);
-    if (o.algorithm == "compact") return analyze<LDVCompact>(o, in, hint);
+    if (o.algorithm == "compact256") return analyze<LDVCompactWide>(o, in, hint, o.limit);
+    if (o.algorithm == "compact") return analyze<LDVCompact>(o, in, hint, o.limit);
     if (o.algorithm == "neon256-flat") return analyze<LDVNeonWideFlat>(o, in, hint);
-    if (o.algorithm == "compact256-flat") return analyze<LDVCompactWideFlat>(o, in, hint);
+    if (o.algorithm == "compact256-flat") return analyze<LDVCompactWideFlat>(o, in, hint, o.limit);
     if (o.algorithm == "bk-stream-flat") return analyze<BKStreamFlat>(o, in, hint);
-    if (o.algorithm == "bk-compact-flat") return analyze<BKCompactFlat>(o, in, hint);
+    if (o.algorithm == "bk-compact-flat") return analyze<BKCompactFlat>(o, in, hint, o.limit);
     if (o.algorithm == "fenwick-stream-flat") return analyze<FenwickStreamFlat>(o, in, hint);
-    if (o.algorithm == "fenwick-compact-flat") return analyze<FenwickCompactFlat>(o, in, hint);
+    if (o.algorithm == "fenwick-compact-flat") return analyze<FenwickCompactFlat>(o, in, hint, o.limit);
     if (o.algorithm == "neon256") return analyze<LDVNeonWide>(o, in, hint);
     if (o.algorithm == "neon") return analyze<LDVNeon>(o, in, hint);
     if (o.algorithm == "wide") return analyze<LDVWide>(o, in, hint);

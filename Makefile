@@ -1,7 +1,7 @@
 CXXFLAGS ?= -std=c++14 -O3 -Wall -Wextra
 CFLAGS ?= -O3
 CORE = ldv_realoc.cpp ldv_variants.h ldv_stream.h ldv_aligned.h ldv_packed.h ldv_analysis.h utils.h
-BENCH = bench/guard.h bench/bench.cpp bench/exact.h binary.h $(CORE)
+BENCH = bench/sweep.h bench/guard.h bench/bench.cpp bench/exact.h binary.h $(CORE)
 SPLAY_DIR = $(LIBCACHE)/libCacheSim/dataStructure
 
 .PHONY: all clean test unit-test bench bench-splay
@@ -19,17 +19,21 @@ ldv-unit: tests/unit.cpp $(CORE)
 unit-test: ldv-unit
 	./ldv-unit
 
-test: unit-test ldv ldv-tests
+test: unit-test ldv ldv-tests ldv-locality
 	./ldv-tests
 	python3 tests/cli.py ./ldv
+	python3 tests/locality.py ./ldv-locality
 
 bench: ldv-bench ldv-generate
 
 ldv-bench: $(BENCH)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) bench/bench.cpp ldv_realoc.cpp $(LDFLAGS) -o $@
 
-ldv-events: bench/events.cpp bench/guard.h binary.h $(CORE)
+ldv-events: bench/events.cpp bench/sweep.h bench/guard.h binary.h $(CORE)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< ldv_realoc.cpp $(LDFLAGS) -o $@
+
+ldv-locality: bench/locality.cpp bench/guard.h binary.h ldv_packed.h ldv_stream.h
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(LDFLAGS) -o $@
 
 ldv-compaction-work: bench/compaction_work.cpp bench/guard.h binary.h ldv_stream.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(LDFLAGS) -o $@
@@ -46,7 +50,7 @@ bench-splay: ldv-generate
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -DWITH_LIBCACHE -I"$(SPLAY_DIR)" bench/bench.cpp ldv_realoc.cpp ldv-splay.o $(LDFLAGS) -o ldv-bench-splay
 
 clean:
-	rm -f ldv ldv-compaction-work ldv-events ldv-work ldv-unit ldv-tests ldv-generate ldv-bench ldv-bench-splay ldv-splay.o ldv_test ldv-iaf ldv-serial.cc
+	rm -f ldv ldv-locality ldv-compaction-work ldv-events ldv-work ldv-unit ldv-tests ldv-generate ldv-bench ldv-bench-splay ldv-splay.o ldv_test ldv-iaf ldv-serial.cc
 
 # The serial build does not need an OpenMP runtime. Omit its unused include
 # from a temporary copy, leaving the upstream checkout untouched.

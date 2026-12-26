@@ -122,13 +122,15 @@ class PackedStream {
     }
     U capacity, cursor = 0, refs = 0, rebuilds = 0;
     Tree tree;
+    CompactionLimit limit;
     FlatPositions last;
     std::array<U,32> bins{};
 public:
-    explicit PackedStream(U hint = 4096) : capacity(initial(hint)), tree(capacity) {}
+    explicit PackedStream(U hint = 4096, CompactionLimit threshold = {})
+        : capacity(initial(hint)), tree(capacity), limit(threshold) {}
     U do_transaction(U key) {
         if (cursor == capacity) {
-            if (Compact && last.size() <= capacity / 4) {
+            if (Compact && limit.accepts(last.size(), capacity)) {
                 tree.compact(last);
                 cursor = last.size();
                 ++rebuilds;

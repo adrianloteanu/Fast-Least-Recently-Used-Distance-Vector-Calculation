@@ -8,7 +8,7 @@ including a pipe from an emulator.
 Adrian Loteanu wrote the original algorithm in 2013. The
 [baseline implementation](https://github.com/adrianloteanu/Fast-Least-Recently-Used-Distance-Vector-Calculation/commit/41b9397a78cf99b74ea0bd4d207d29dce5c01fa0)
 remains the default. This experimental branch adds streaming algorithms
-and [matched compaction results](bench/results/LDV-matched-study.md).
+and [locality and threshold measurements](bench/results/LDV-sweep-study.md).
 See the [benchmark guide](bench/README.md) for reproduction steps.
 
 ## Quick start
@@ -66,6 +66,7 @@ cat trace.bin | ./ldv --stream -f binary --algorithm packed-pruned -o vector.txt
 | `--one-based` | Write stack positions in the distance log. Requires `--distances`. |
 | `--flush` | Flush each distance for a live reader. Requires `--distances` and may reduce throughput. |
 | `--algorithm NAME` | Choose one of the algorithms below. |
+| `--compact-at PERCENT` | In compacting modes, set the inclusive live occupancy limit to 12.5, 25 (default), 50 or 75. |
 | `--stream` | Use a small initial capacity even for a named binary file. |
 | `--reserve N` | Use a positive reference count as the initial capacity hint. Mutually exclusive with `--stream`. |
 | `-h, --help` | Show usage and exit. |
@@ -157,7 +158,8 @@ layout including `scan`, twice the leaf width for the parent-index modes,
 and 4,096 for the earlier fused and Fenwick-based implementations.
 
 At capacity, all five modes with `compact` in their name check whether
-at most one quarter of the positions are still live. If so, they renumber the last occurrences
+the fraction of active timestamps is at or below the chosen limit.
+The default is 25%. If eligible, they renumber the last occurrences
 in their existing order and reuse the remaining space. Otherwise they
 double the capacity. Use `--stream` on a named binary file to benefit from
 this policy. A full-length hint can preallocate space for the entire input.
@@ -165,7 +167,8 @@ this policy. A full-length hint can preallocate space for the entire input.
 For N references and U distinct keys, ordinary LDV uses O(N + U) space
 and O(N log N) time under average hash table behavior. With the default
 streaming hint, all compacting modes use O(U + 1) space. Every rebuild takes
-linear time in capacity and frees at least three quarters of the slots.
+linear time in capacity and frees at least 75% of slots at the default
+threshold, or at least 25% at the highest supported threshold.
 It preserves exact distances and emits results before EOF.
 
 At 100 million references with no compaction, the unpacked counters use
@@ -175,6 +178,17 @@ The suffix, deferred, adjacent and flat trees use 24 MiB. Add the map and
 allow room for old and new arrays during growth. The CLI has
 no automatic memory limit. The optional benchmark guard applies only
 to the benchmark processes.
+
+For a memory-conscious run with fewer rebuilds on the measured hot set,
+try the following command.
+
+```sh
+./ldv --stream -f binary --algorithm compact256-flat --compact-at 12.5 trace.bin
+```
+
+The threshold controls when a full timeline gets repacked. It does
+not impose a distance limit. Each key keeps its most recent position.
+A smaller percentage allows a larger timeline before reclaiming space.
 
 ## Tests and benchmarks
 
@@ -217,6 +231,10 @@ int main() {
     return histogram[1] == 1 ? 0 : 1;
 }
 ```
+
+Compacting classes accept an optional second constructor argument,
+e.g. `LDVCompactWideFlat a(4096, ldv_stream::CompactionLimit("12.5"));`.
+Resetting preserves this choice.
 
 Each class also exposes `getProcessedRefs()`, `getCurrentInternalSize()`
 and `reset()`. Rebuild callers using the old API. The transaction now

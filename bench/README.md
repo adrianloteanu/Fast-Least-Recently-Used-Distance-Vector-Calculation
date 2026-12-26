@@ -296,3 +296,76 @@ map, bitmap edits and Fenwick counter construction.
 
 See [the matched study](results/LDV-matched-study.md), [timings](results/LDV-matched-runs.csv),
 [boundary events](results/LDV-matched-events.csv) and [work counts](results/LDV-matched-work.csv).
+
+## Occupancy and locality sweep
+
+Build `make test bench ldv-events ldv-locality` and prepare the four
+original inputs as above. Add three 100-million-reference inputs.
+
+```sh
+for t in warm loop loop1m; do
+    ./ldv-generate "$t" 100000000 > "$DATA/$t.bin"
+done
+set -- "$DATA/local.bin" "$DATA/warm.bin" "$DATA/uniform.bin" "$DATA/twitter.bin" \
+  "$DATA/bert.bin" "$DATA/loop.bin" "$DATA/loop1m.bin"
+```
+
+* `warm` uses the same generated values, selection rule and 65,536-key
+  universe as `local`, replacing its 64-key hot set with 4,096 keys.
+* `loop` cycles through the same 65,536 keys in order. `loop1m` cycles
+  through 1,048,577 keys. After the first pass their zero-based reuse
+  distances are exactly 65,535 and 1,048,576.
+* The original and additional binary inputs are unsigned 64-bit keys.
+  The new checksums for these lengths are below.
+
+```text
+224ee7cf9a20f8b2755944c28d0a9db3e1e3112e918c72fc6bee49dfaeef4d97  warm.bin
+28cb41b55667f62223cdd4b488bf6b780ec31140754c9ccfc703903fcecc38ec  loop.bin
+c9286ea2e5a102636bf4e3ae4200706cb1089bd1075eb0d83681d9a5c65afab9  loop1m.bin
+```
+
+Run the following in order in the same shell. On macOS prefix the Python
+runner commands with `caffeinate -i` to avoid idle sleep. Do not run other
+performance jobs at the same time.
+
+```sh
+(
+  set -e
+  first=1
+  for input in "$@"; do
+    LDV_BENCH_GUARD=1 MallocLargeCache=0 ./ldv-locality < "$input" > "$DATA/profile.tmp"
+    if [ "$first" = 1 ]; then
+      printf 'trace,'
+      head -1 "$DATA/profile.tmp"
+      first=0
+    fi
+    printf '%s,' "$(basename "$input")"
+    tail -1 "$DATA/profile.tmp"
+  done
+) > "$DATA/locality.csv"
+python3 bench/run.py --sweep --guard --runs 5 "$@" > "$DATA/trials.csv"
+python3 bench/run.py --sweep --events --guard --runs 1 "$@" > "$DATA/events.csv"
+python3 bench/sweep_report.py "$DATA/trials.csv" "$DATA/events.csv" "$DATA/locality.csv" > "$DATA/summary.csv"
+```
+
+The locality pass builds counts for each finite reuse distance, using
+space proportional to the maximum distance in addition to the online
+Fenwick analyzer. It does not store the input. The `ltK` columns count
+finite distances strictly below K. Percentiles are nearest-rank over
+repeats and are blank when every reference is cold. The total number of
+finite distances is `refs - distinct`. Distances are zero-based even though
+the CLI’s logarithmic histogram uses one-based stack positions.
+
+The sweep compares the three matched controls with compaction disabled
+and the three compacting variants at each of 12.5%, 25%, 50% and 75%.
+For these benchmark labels `@P` sets a percentage, e.g. `compact256-flat@50`.
+The CLI equivalent is `--algorithm compact256-flat --compact-at 50`.
+Results use an inclusive comparison when the timeline first fills, before
+adding the next key. No live key is discarded. A full rebuild frees at
+least 25% of slots at the highest allowed threshold. The other four
+compacting CLI modes accept the same option. When omitted, the previous
+25% policy remains in effect.
+
+[Study](results/LDV-sweep-study.md) · [Summary](results/LDV-sweep-summary.csv) ·
+[Locality](results/LDV-sweep-locality.csv) · [Trials](results/LDV-sweep-runs.csv) ·
+[Events](results/LDV-sweep-events.csv)

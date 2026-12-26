@@ -75,6 +75,16 @@ with tempfile.TemporaryDirectory() as folder:
         assert debug.read_bytes() == distances
         assert run("--algorithm", algo, data=text) == result
 
+    for algo in ["compact", "compact256", "compact256-flat", "bk-compact-flat",
+                 "fenwick-compact-flat"]:
+        for pct in ["12.5", "25", "50", "75"]:
+            assert run("--algorithm", algo, "--compact-at", pct, "-f", "binary",
+                       "--stream", "-d", debug, data=long_trace) == reference
+            assert debug.read_bytes() == distances
+    for pct in ["0", "12", "50%", "100", "inf"]:
+        run("--algorithm", "compact256-flat", "--compact-at", pct, ok=False)
+    run("--algorithm", "neon256-flat", "--compact-at", "25", ok=False)
+
     # Verify live results before EOF, including a split uint64.
     for algo in algorithms:
         for fmt, parts in [("binary", [raw[:3], raw[3:8], raw[:8]]), ("text", [b"1", b" ", b"1\n"])]:

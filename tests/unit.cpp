@@ -112,6 +112,32 @@ void checkCompaction() {
 }
 
 template<class Analyzer>
+void thresholds() {
+    for (const auto &p : std::vector<std::pair<std::string, Key>>{
+            {"12.5", 64}, {"25", 128}, {"50", 256}, {"75", 384}}) {
+        for (Key n : {p.second - 1, p.second, p.second + 1}) {
+            Analyzer a(512, ldv_stream::CompactionLimit(p.first));
+            // With n keys in a loop the one-based position is always n.
+            // Repeat after reset to catch a lost non-default threshold.
+            for (int round = 0; round < 2; ++round) {
+                for (Key i = 0; i < 4096; ++i) {
+                    Key key = (i % n) ? i % n : UINT64_MAX;
+                    require(a.do_transaction(key) == (i < n ? cold : n), "threshold rank");
+                    if (i == 512 && round == 0) {
+                        require(a.getCompactions() == Key(n <= p.second), "threshold decision");
+                        require(a.getCurrentInternalSize() == (n <= p.second ? 512u : 1024u),
+                                "threshold growth");
+                    }
+                }
+                Key cap = n <= p.second ? 512 : 1024;
+                require(a.getCompactions() == (4096 - n - 1) / (cap - n), "repack frequency");
+                a.reset();
+            }
+        }
+    }
+}
+
+template<class Analyzer>
 void run(const std::string &name) {
     try {
         referenceExample<Analyzer>();
@@ -139,6 +165,10 @@ int main() try {
         require(flat.do_transaction(collision[i % 512]) == 512, "collision after growth");
     flat.reset();
     require(flat.do_transaction(0) == cold, "flat reset after rehash");
+    thresholds<LDVCompactWideFlat>();
+    thresholds<LDVCompactWide>();
+    thresholds<BKCompactFlat>();
+    thresholds<FenwickCompactFlat>();
     checkCompaction<LDVCompactWideFlat>();
     checkCompaction<BKCompactFlat>();
     checkCompaction<FenwickCompactFlat>();
