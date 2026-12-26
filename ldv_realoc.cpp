@@ -433,26 +433,28 @@ uint64_t LDVAligned<Width, Neon, Compact>::query(U prev, U now) const {
     return d;
 }
 
-// Reuse the counter array as scratch for the inclusive live count at
-// each leaf. Every key keeps its rank among live timestamps. No ordering
-// or hash iteration assumptions, sorting, or extra trace storage needed.
+// Both map layouts renumber live positions without sorting. Flat scans
+// share the same bitmap compactor as streaming BK and packed Fenwick.
 template<unsigned Width, bool Neon, bool Compact>
-void LDVAligned<Width, Neon, Compact>::compact() {
+void LDVAligned<Width, Neon, Compact>::compact(ldv_stream::FlatPositions *flat) {
     U live = 0;
-    for (U b = 0; b < N / 2; ++b) {
-        live += suffix(b * Width);
-        logArray[b] = live;
+    if (flat) {
+        flat->repack(words, logArray);
+        live = flat->size();
+    } else {
+        for (U b = 0; b < N / 2; ++b) {
+            live += suffix(b * Width);
+            logArray[b] = live;
+        }
+        for (auto &kv : reference_map) {
+            U old = kv.second;
+            kv.second = logArray[old / Width] - suffix(old);
+        }
+        fill(words.begin(), words.end(), 0);
+        fill_n(words.begin(), live / 64, UINT64_MAX);
+        words[live / 64] = (U(1) << (live % 64)) - 1;
     }
-    for (auto &kv : reference_map) {
-        U old = kv.second;
-        kv.second = logArray[old / Width] - suffix(old);
-    }
-
-    // Rebuild a dense prefix. At most a quarter of the array is live,
-    // so each level has room for the boundary counter even if it is zero.
-    fill(words.begin(), words.end(), 0);
-    fill_n(words.begin(), live / 64, UINT64_MAX);
-    words[live / 64] = (U(1) << (live % 64)) - 1;
+    // At most a quarter is live. Every level has a boundary slot.
     fill(logArray.begin(), logArray.end(), 0);
     U span = Width;
     for (U width = N / 2; width >= 2; width /= 2, span *= 2) {
@@ -468,11 +470,11 @@ void LDVAligned<Width, Neon, Compact>::compact() {
 }
 
 template<unsigned Width, bool Neon, bool Compact>
-uint64_t LDVAligned<Width, Neon, Compact>::prepare() {
+uint64_t LDVAligned<Width, Neon, Compact>::prepare(ldv_stream::FlatPositions *flat) {
     U i = Compact ? cursor : addressesSoFar;
     if (i == N * half) {
-        if (Compact && reference_map.size() <= i / 4) {
-            compact();
+        if (Compact && (flat ? flat->size() : reference_map.size()) <= i / 4) {
+            compact(flat);
             i = cursor;
         } else {
             if (N >= UINT64_MAX / Width) throw length_error("trace capacity exhausted");
@@ -493,9 +495,10 @@ uint64_t LDVAligned<Width, Neon, Compact>::do_transaction(U address) {
     return apply(i, prev);
 }
 
-uint64_t LDVNeonWideFlat::do_transaction(uint64_t address) {
-    uint64_t i = prepare();
-    return apply(i, positions.replace(address, i));
+template<bool Compact>
+uint64_t LDVFlatScan<Compact>::do_transaction(uint64_t address) {
+    uint64_t i = this->prepare(&positions);
+    return this->apply(i, positions.replace(address, i));
 }
 
 template<unsigned Width, bool Neon, bool Compact>
@@ -535,3 +538,6 @@ template class LDVAligned<128, true>;
 template class LDVAligned<256, true>;
 template class LDVAligned<128, false, true>;
 template class LDVAligned<256, true, true>;
+
+template class LDVFlatScan<false>;
+template class LDVFlatScan<true>;

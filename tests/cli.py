@@ -64,7 +64,8 @@ with tempfile.TemporaryDirectory() as folder:
     distances = debug.read_bytes()
     algorithms = ["baseline", "packed", "pruned", "unrolled", "packed-pruned", "combined",
                   "parent", "narrow", "wide", "neon", "neon256", "neon256-flat",
-                  "compact", "compact256",
+                  "compact", "compact256", "compact256-flat", "bk-stream-flat",
+                  "bk-compact-flat", "fenwick-stream-flat", "fenwick-compact-flat",
                   "scan", "fused", "suffix", "deferred", "adjacent", "flat"]
     for algo in algorithms:
         args = ["--algorithm", algo, "-f", "binary", "-d", debug]

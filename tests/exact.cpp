@@ -56,6 +56,11 @@ void check(const vector<U> &trace) {
     checkVariant<LDVCompactWide>(trace, distances, bins, "compact256");
     checkVariant<LDVCompact>(trace, distances, bins, "compact");
     checkVariant<LDVNeonWideFlat>(trace, distances, bins, "neon256-flat");
+    checkVariant<LDVCompactWideFlat>(trace, distances, bins, "compact256-flat");
+    checkVariant<BKStreamFlat>(trace, distances, bins, "bk-stream-flat");
+    checkVariant<BKCompactFlat>(trace, distances, bins, "bk-compact-flat");
+    checkVariant<FenwickStreamFlat>(trace, distances, bins, "fenwick-stream-flat");
+    checkVariant<FenwickCompactFlat>(trace, distances, bins, "fenwick-compact-flat");
     checkVariant<LDVNeonWide>(trace, distances, bins, "neon256");
     checkVariant<LDVNeon>(trace, distances, bins, "neon");
     checkVariant<LDVWide>(trace, distances, bins, "wide");

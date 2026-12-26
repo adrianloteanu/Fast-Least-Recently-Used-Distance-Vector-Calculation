@@ -1,5 +1,6 @@
 #include "ldv_variants.h"
 #include "ldv_aligned.h"
+#include "ldv_packed.h"
 #include "ldv_stream.h"
 #include "binary.h"
 
@@ -21,7 +22,9 @@ Read unsigned 64-bit keys from TRACE or stdin. Emit 32 space-separated counts.
       --algorithm NAME       baseline (default), packed, pruned, unrolled,
                              packed-pruned, combined, scan, fused, suffix,
                              deferred, adjacent, flat, parent, narrow, wide,
-                             neon, neon256, neon256-flat, compact or compact256
+                             neon, neon256, neon256-flat, compact, compact256,
+                             compact256-flat, bk-stream-flat, bk-compact-flat,
+                             fenwick-stream-flat or fenwick-compact-flat
       --stream               Grow on demand, even for a regular binary file
       --reserve N            Initial capacity hint in references
       --flush                Flush each debug distance for live consumers
@@ -206,6 +209,11 @@ int main(int argc, char **argv) try {
     if (o.algorithm == "compact256") return analyze<LDVCompactWide>(o, in, hint);
     if (o.algorithm == "compact") return analyze<LDVCompact>(o, in, hint);
     if (o.algorithm == "neon256-flat") return analyze<LDVNeonWideFlat>(o, in, hint);
+    if (o.algorithm == "compact256-flat") return analyze<LDVCompactWideFlat>(o, in, hint);
+    if (o.algorithm == "bk-stream-flat") return analyze<BKStreamFlat>(o, in, hint);
+    if (o.algorithm == "bk-compact-flat") return analyze<BKCompactFlat>(o, in, hint);
+    if (o.algorithm == "fenwick-stream-flat") return analyze<FenwickStreamFlat>(o, in, hint);
+    if (o.algorithm == "fenwick-compact-flat") return analyze<FenwickCompactFlat>(o, in, hint);
     if (o.algorithm == "neon256") return analyze<LDVNeonWide>(o, in, hint);
     if (o.algorithm == "neon") return analyze<LDVNeon>(o, in, hint);
     if (o.algorithm == "wide") return analyze<LDVWide>(o, in, hint);

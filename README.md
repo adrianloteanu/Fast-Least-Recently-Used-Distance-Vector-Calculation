@@ -8,7 +8,7 @@ including a pipe from an emulator.
 Adrian Loteanu wrote the original algorithm in 2013. The
 [baseline implementation](https://github.com/adrianloteanu/Fast-Least-Recently-Used-Distance-Vector-Calculation/commit/41b9397a78cf99b74ea0bd4d207d29dce5c01fa0)
 remains the default. This experimental branch adds streaming algorithms
-and [time and peak memory comparisons](bench/results/LDV-map-study.md).
+and [matched compaction results](bench/results/LDV-matched-study.md).
 See the [benchmark guide](bench/README.md) for reproduction steps.
 
 ## Quick start
@@ -95,7 +95,7 @@ The counts sum to the number of references.
 
 ## Choosing an implementation
 
-All 20 modes support streaming, capacity hints and live distance output.
+All 25 modes support streaming, capacity hints and live distance output.
 They maintain a map of last occurrences and a hierarchy of counts over
 reference positions.
 
@@ -113,6 +113,9 @@ reference positions.
 | `neon`, `neon256` | Count the suffix of a 128- or 256-position leaf with AArch64 NEON. |
 | `neon256-flat` | Use the 256-position NEON scan with a linear-probing last-position map. |
 | `compact`, `compact256` | Reclaim stale positions in `parent` or `neon256` on sparse streams. |
+| `compact256-flat` | Repack live timestamps in the same flat-map NEON 256 scan. |
+| `bk-stream-flat`, `bk-compact-flat` | Growing packed Bennett–Kruskal with the flat map, without or with compaction. |
+| `fenwick-stream-flat`, `fenwick-compact-flat` | Packed online Fenwick with the flat map, without or with compaction. |
 | `fused` | Count and update in one bottom-up walk on a growing tree. |
 | `suffix` | Store just right-child counts in a mirrored binary indexed tree. |
 | `deferred` | Maintain Fenwick counts over completed 128-position blocks. |
@@ -124,7 +127,9 @@ To try the wider aligned scan with live input, run
 ```sh
 ./ldv --stream -f binary --algorithm neon256 < trace.bin
 ./ldv --stream -f binary --algorithm neon256-flat < trace.bin
-./ldv --stream -f binary --algorithm compact256 trace.bin
+./ldv --stream -f binary --algorithm compact256-flat trace.bin
+./ldv --stream -f binary --algorithm bk-compact-flat trace.bin
+./ldv --stream -f binary --algorithm fenwick-compact-flat trace.bin
 ```
 
 The NEON modes fall back to ordinary C++ population counts on other
@@ -132,9 +137,10 @@ architectures. Try `neon256-flat` for throughput. It keeps one entry per
 distinct key in a table that grows at two-thirds occupancy. Rehashing
 temporarily needs the old and new tables. In the [map comparison](bench/results/LDV-map-study.md)
 it used more peak memory than `neon256` on the two public inputs.
-Use `compact256` for long streams with a limited set of
-keys if occasional pauses are acceptable. Use `neon256` to avoid those
-repacking pauses. Both can pause for allocation and growth. See the
+For long streams with a limited set of keys, `compact256-flat` reduced
+peak memory in the [matched comparison](bench/results/LDV-matched-study.md).
+It can delay individual results while rebuilding. Use `neon256-flat` to
+avoid repacking. Both can pause for allocation and growth. See the
 [aligned scan results](bench/results/LDV-aligned-study.md), the
 [earlier hybrid comparison](bench/results/LDV-investigation.md) and
 [baseline study](bench/results/LDV-optimizations.md).
@@ -147,17 +153,18 @@ capacity is 4,096 references. The capacity rounds up to a power of two
 and normally doubles as needed. Underestimates are safe. Minimum capacity
 is four positions in the ordinary layout, 256 in the original packed LDV
 layout including `scan`, twice the leaf width for the parent-index modes,
-and 4,096 for the fused and Fenwick-based implementations.
+512 for the new packed Bennett–Kruskal and online Fenwick modes,
+and 4,096 for the earlier fused and Fenwick-based implementations.
 
-At capacity, `compact` and `compact256` check whether at most one quarter
-of the positions are still live. If so, they renumber the last occurrences
+At capacity, all five modes with `compact` in their name check whether
+at most one quarter of the positions are still live. If so, they renumber the last occurrences
 in their existing order and reuse the remaining space. Otherwise they
 double the capacity. Use `--stream` on a named binary file to benefit from
 this policy. A full-length hint can preallocate space for the entire input.
 
 For N references and U distinct keys, ordinary LDV uses O(N + U) space
 and O(N log N) time under average hash table behavior. With the default
-streaming hint, compacting LDV uses O(U + 1) space. Every rebuild takes
+streaming hint, all compacting modes use O(U + 1) space. Every rebuild takes
 linear time in capacity and frees at least three quarters of the slots.
 It preserves exact distances and emits results before EOF.
 
@@ -172,7 +179,7 @@ to the benchmark processes.
 ## Tests and benchmarks
 
 ```sh
-make unit-test   # C++ only, all 20 implementations
+make unit-test   # C++ only, all 25 implementations
 make test        # Also run exhaustive, randomized and CLI tests. Requires Python 3.
 make bench       # Build the local comparison driver and trace generator
 make clean       # Remove generated executables and object files
@@ -191,7 +198,9 @@ Compile the caller together with `ldv_realoc.cpp`. Include
 and `LDVScan`, or `ldv_stream.h` for `LDVFused`, `LDVSuffix`, `LDVDeferred`,
 `LDVAdjacent` and `LDVFlat`. The header `ldv_aligned.h` exposes
 `LDVParent`, `LDVNarrow`, `LDVWide`, `LDVNeon`, `LDVNeonWide`,
-`LDVNeonWideFlat`, `LDVCompact` and `LDVCompactWide`.
+`LDVNeonWideFlat`, `LDVCompact`, `LDVCompactWide` and `LDVCompactWideFlat`.
+Include `ldv_packed.h` for `BKStreamFlat`, `BKCompactFlat`,
+`FenwickStreamFlat` and `FenwickCompactFlat`.
 
 ```cpp
 #include "ldv_variants.h"

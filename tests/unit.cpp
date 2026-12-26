@@ -1,5 +1,6 @@
 #include "../ldv_variants.h"
 #include "../ldv_aligned.h"
+#include "../ldv_packed.h"
 #include "../ldv_stream.h"
 #include <cstdint>
 #include <iostream>
@@ -138,6 +139,9 @@ int main() try {
         require(flat.do_transaction(collision[i % 512]) == 512, "collision after growth");
     flat.reset();
     require(flat.do_transaction(0) == cold, "flat reset after rehash");
+    checkCompaction<LDVCompactWideFlat>();
+    checkCompaction<BKCompactFlat>();
+    checkCompaction<FenwickCompactFlat>();
     checkCompaction<LDVCompact>();
     checkCompaction<LDVCompactWide>();
     run<LDVAnalysis>("baseline");
@@ -150,6 +154,11 @@ int main() try {
     run<LDVCompactWide>("compact256");
     run<LDVCompact>("compact");
     run<LDVNeonWideFlat>("neon256-flat");
+    run<LDVCompactWideFlat>("compact256-flat");
+    run<BKStreamFlat>("bk-stream-flat");
+    run<BKCompactFlat>("bk-compact-flat");
+    run<FenwickStreamFlat>("fenwick-stream-flat");
+    run<FenwickCompactFlat>("fenwick-compact-flat");
     run<LDVNeonWide>("neon256");
     run<LDVNeon>("neon");
     run<LDVWide>("wide");

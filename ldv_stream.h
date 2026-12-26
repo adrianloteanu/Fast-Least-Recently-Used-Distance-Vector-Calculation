@@ -202,6 +202,30 @@ public:
         s->pos = pos;
         return prev;
     }
+    // At a full timeline, repack all active timestamps in recency order.
+    // Use an existing counter per 128 bits for the number of preceding
+    // live positions. The bitmap must stay unchanged until all ranks are set.
+    void repack(std::vector<U> &bits, std::vector<U> &scratch) {
+        if (bits.empty() || bits.size() % 2 || scratch.size() < bits.size() / 2 ||
+            used > bits.size() * 16)
+            throw std::logic_error("invalid compacting bitmap");
+        U live = 0;
+        for (U w = 0; w < bits.size(); w += 2) {
+            scratch[w / 2] = live;
+            live += __builtin_popcountll(bits[w]) + __builtin_popcountll(bits[w + 1]);
+        }
+        for (Slot &s : slots) {
+            if (s.pos == cold) continue;
+            U w = s.pos / 64;
+            U lower = (U(1) << (s.pos % 64)) - 1;
+            U rank = scratch[w / 2] + __builtin_popcountll(bits[w] & lower);
+            if (w & 1) rank += __builtin_popcountll(bits[w - 1]);
+            s.pos = rank;
+        }
+        std::fill_n(bits.begin(), live / 64, UINT64_MAX);
+        bits[live / 64] = (U(1) << (live % 64)) - 1;
+        std::fill(bits.begin() + live / 64 + 1, bits.end(), 0);
+    }
     U size() const { return used; }
     void clear() {
         used = 0;

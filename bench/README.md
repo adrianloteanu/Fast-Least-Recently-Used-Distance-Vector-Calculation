@@ -253,3 +253,46 @@ the Markdown tables.
 
 See the [time and memory comparison](results/LDV-map-study.md)
 and [raw timings](results/LDV-map-runs.csv).
+
+## Matched streaming compaction
+
+The six `--matched` methods start at 4,096 positions and use the same flat
+last-position map. No method receives the input length. Each pair has a
+growing control and a variant that repacks if the live population is at
+most 25% of capacity before the next reference. All keys are retained.
+
+| Index | Compaction off | Compaction on |
+| --- | --- | --- |
+| Aligned LDV, 256-position leaves | `neon256-flat` | `compact256-flat` |
+| Packed Bennett–Kruskal | `bk-stream-flat` | `bk-compact-flat` |
+| Packed Fenwick | `fenwick-stream-flat` | `fenwick-compact-flat` |
+
+The earlier `bk-flat` is pre-sized. The earlier `online-flat` lets its
+vectors grow on demand. Both remain available for the older studies.
+The new Fenwick pair explicitly reserves each doubled capacity and
+builds counters only as words complete.
+
+Build and test before timing. On macOS, prefix each Python runner with
+`caffeinate -i` to prevent idle sleep. Use the four files described above
+and run these commands sequentially.
+
+```sh
+make test bench ldv-events ldv-compaction-work
+set -- "$DATA/local.bin" "$DATA/uniform.bin" "$DATA/twitter.bin" "$DATA/bert.bin"
+python3 bench/run.py --matched --guard --runs 5 "$@" > "$DATA/trials.csv"
+python3 bench/run.py --matched --events --guard --runs 1 "$@" > "$DATA/events.csv"
+python3 bench/compaction_report.py "$DATA/trials.csv" "$DATA/events.csv"
+echo 'trace,compaction,refs,distinct,compactions,ldv_writes,bk_writes,fenwick_prefix_reads,fenwick_decrements' > "$DATA/work.csv"
+for input in "$@"; do
+    LDV_BENCH_GUARD=1 MallocLargeCache=0 ./ldv-compaction-work < "$input" | sed "s/^/$(basename "$input"),/" >> "$DATA/work.csv"
+done
+```
+
+The report expects exactly one separate event replay per method and input.
+It compares the growth and compaction schedules across all three algorithms
+for each setting. The final untimed arithmetic replay counts selected
+logical operations. It excludes the cost of rebuilding, the last-position
+map, bitmap edits and Fenwick counter construction.
+
+See [the matched study](results/LDV-matched-study.md), [timings](results/LDV-matched-runs.csv),
+[boundary events](results/LDV-matched-events.csv) and [work counts](results/LDV-matched-work.csv).

@@ -15,10 +15,10 @@ class LDVAligned : private LDVAnalysis {
 
     U suffix(U prev) const;
     U query(U prev, U now) const;
-    void compact();
-    U prepare();
+    void compact(ldv_stream::FlatPositions *flat);
+    U prepare(ldv_stream::FlatPositions *flat = nullptr);
     U apply(U i, U prev);
-    friend class LDVNeonWideFlat;
+    template<bool> friend class LDVFlatScan;
 
 public:
     explicit LDVAligned(U expected = _DEFAULT_TRACE_SIZE);
@@ -42,17 +42,24 @@ using LDVCompact = LDVAligned<128, false, true>;
 using LDVCompactWide = LDVAligned<256, true, true>;
 
 // Reuse the exact same 256-position kernel and growth policy. The inherited
-// standard map remains empty. Only the position lookup and reset differ.
-class LDVNeonWideFlat : private LDVNeonWide {
+// standard map stays empty. Repacking also uses the flat position map.
+template<bool Compact>
+class LDVFlatScan : private LDVAligned<256, true, Compact> {
+    using Base = LDVAligned<256, true, Compact>;
     ldv_stream::FlatPositions positions;
 public:
-    using LDVNeonWide::LDVNeonWide;
-    using LDVNeonWide::getDistanceVector;
-    using LDVNeonWide::getProcessedRefs;
-    using LDVNeonWide::getCurrentInternalSize;
+    using Base::Base;
+    using Base::getDistanceVector;
+    using Base::getProcessedRefs;
+    using Base::getCurrentInternalSize;
+    using Base::getCompactions;
+    using Base::maintenanceDue;
     uint64_t do_transaction(uint64_t address);
     void reset() {
-        LDVNeonWide::reset();
+        Base::reset();
         positions.clear();
     }
 };
+
+using LDVNeonWideFlat = LDVFlatScan<false>;
+using LDVCompactWideFlat = LDVFlatScan<true>;

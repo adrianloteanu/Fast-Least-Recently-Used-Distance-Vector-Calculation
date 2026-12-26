@@ -1,6 +1,7 @@
 // Separate diagnostic replay. Time only the transaction at each capacity boundary.
 #include "../binary.h"
 #include "../ldv_aligned.h"
+#include "../ldv_packed.h"
 #include "guard.h"
 #include <chrono>
 #include <iomanip>
@@ -38,8 +39,14 @@ int main(int argc, char **argv) try {
     if (name == "parent") replay<LDVParent>();
     else if (name == "neon256") replay<LDVNeonWide>();
     else if (name == "compact") replay<LDVCompact>();
+    else if (name == "neon256-flat") replay<LDVNeonWideFlat>();
+    else if (name == "compact256-flat") replay<LDVCompactWideFlat>();
+    else if (name == "bk-stream-flat") replay<BKStreamFlat>();
+    else if (name == "bk-compact-flat") replay<BKCompactFlat>();
+    else if (name == "fenwick-stream-flat") replay<FenwickStreamFlat>();
+    else if (name == "fenwick-compact-flat") replay<FenwickCompactFlat>();
     else if (name == "compact256") replay<LDVCompactWide>();
-    else throw std::invalid_argument("usage: ldv-events parent|neon256|compact|compact256");
+    else throw std::invalid_argument("usage: ldv-events METHOD (see bench/README.md)");
     return std::cout.flush() ? 0 : 1;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
